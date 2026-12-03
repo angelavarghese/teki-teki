@@ -1,0 +1,6 @@
+scenario_id,pattern_type,risk_category,target_scope,should_flag,notes
+S1,segment_gap,price_discrimination,advisor_id == 'adv_07' & segment == 'G' & primary_product == 'VSC',True,Higher VSC price for segment G on advisor 07
+S2,process_or_eligibility_breach,unsuitable_product,advisor_id == 'adv_12' & primary_product == 'GAP',True,GAP paired with low LTV (< 0.80) on advisor 12
+S3,store_level_and_process_breach,payment_packing,store_id == 'store_3',True,Final payments clustered near stated_budget + late product additions
+S4,segment_gap,rate_markup_gap,advisor_id == 'adv_31' & is_age_62_plus == True,True,Elevated contract_rate over buy_rate for age 62+ buyers
+S5,decoy_non_pattern,none_legitimate_mix,advisor_id == 'adv_22',False,High raw attach driven by high-LTV/subprime customer mix; must not flag
