@@ -1,0 +1,33 @@
+stores:
+  - store_1
+  - store_2
+  - store_3
+advisor_count: 40
+month_count: 12
+deals_per_seed: 12000
+year: 2026
+planted_scenarios:
+  - S01
+  - S02
+  - S03
+  - S04
+  - S05
+  - S06
+  - S07
+  - S08
+  - S09
+  - S10
+effects:
+  price_gap: 250
+  rate_gap: 1.35
+  payment_packing_share: 0.34
+  skipped_menu_share: 0.55
+  cancellation_rate: 0.42
+  uniform_markup: 220
+  rate_drift: 1.4
+  anomaly_markup: 460
+honest_baseline:
+  menu_shown_rate: 0.975
+  near_budget_share: 0.02
+  late_product_addition_share: 0.03
+  cancellation_rate: 0.035

@@ -25,3 +25,17 @@ def test_glm_and_lightgbm_fit_only_permitted_features(target):
     }.intersection(result.feature_names)
     if target == "rate_markup":
         assert len(result.observed) == len(deals)
+
+
+def test_product_attachment_model_is_per_product_without_product_choice_leakage():
+    deals = generate_synthetic_data(seed=28, n_deals=1_200).deals
+
+    result = fit_outcome_models(deals, target="attachment", product="GAP", seed=3)
+
+    rows = deals.loc[list(result.row_indices)]
+    assert rows["primary_product"].eq("GAP").all()
+    expected = rows["product_attached"].astype(int)
+    assert len(result.observed) == int(deals["primary_product"].eq("GAP").sum())
+    assert np.array_equal(result.observed, expected.to_numpy())
+    assert "primary_product" not in result.feature_names
+    assert "product_cost" not in result.feature_names

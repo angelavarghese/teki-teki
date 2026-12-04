@@ -122,32 +122,116 @@ def _agreement_flags(
             or min(abs(glm["effect"]), abs(lgbm["effect"])) < min_effect
         ):
             continue
+        if family == "overcharging_everyone":
+            advisor = glm["entity_id"]
+            common_products = []
+            for candidate_key in keys:
+                candidate_glm = by_key.get(("glm", candidate_key))
+                candidate_lgbm = by_key.get(("lightgbm", candidate_key))
+                if (
+                    candidate_glm is None
+                    or candidate_lgbm is None
+                    or candidate_glm["entity_id"] != advisor
+                    or candidate_lgbm["entity_id"] != advisor
+                ):
+                    continue
+                if (
+                    candidate_glm["q_value"] < _ALPHA
+                    and candidate_lgbm["q_value"] < _ALPHA
+                    and candidate_glm["effect"] >= min_effect
+                    and candidate_lgbm["effect"] >= min_effect
+                ):
+                    common_products.append(candidate_key[2])
+            common_products = sorted(set(common_products))
+            if len(common_products) < 3 or key[2] != common_products[0]:
+                continue
+            glm_products = [
+                by_key[("glm", ("advisor_price", advisor, product))]
+                for product in common_products
+            ]
+            lgb_products = [
+                by_key[("lightgbm", ("advisor_price", advisor, product))]
+                for product in common_products
+            ]
+            effect_glm = float(np.mean([item["effect"] for item in glm_products]))
+            effect_lgbm = float(np.mean([item["effect"] for item in lgb_products]))
+            observed = float(
+                np.mean([item["observed"] for item in glm_products])
+            )
+            expected = float(
+                np.mean([item["expected"] for item in glm_products])
+            )
+            support = min(
+                sum(item["support"] for item in glm_products),
+                sum(item["support"] for item in lgb_products),
+            )
+            model_evidence = {
+                "product_effects_glm": {
+                    item["evidence"]["product"]: item["effect"]
+                    for item in glm_products
+                },
+                "product_effects_lightgbm": {
+                    item["evidence"]["product"]: item["effect"]
+                    for item in lgb_products
+                },
+            }
+            p_value = max(
+                max(item["p_value"] for item in glm_products),
+                max(item["p_value"] for item in lgb_products),
+            )
+            q_value = max(
+                max(item["q_value"] for item in glm_products),
+                max(item["q_value"] for item in lgb_products),
+            )
+        else:
+            effect_glm = glm["effect"]
+            effect_lgbm = lgbm["effect"]
+            observed = glm["observed"]
+            expected = glm["expected"]
+            support = min(glm["support"], lgbm["support"])
+            model_evidence = glm["evidence"]
+            p_value = max(glm["p_value"], lgbm["p_value"])
+            q_value = max(glm["q_value"], lgbm["q_value"])
         evidence = {
-            "glm_effect": glm["effect"],
-            "lightgbm_effect": lgbm["effect"],
+            "glm_effect": effect_glm,
+            "lightgbm_effect": effect_lgbm,
             "glm_q_value": glm["q_value"],
             "lightgbm_q_value": lgbm["q_value"],
             "shap_drivers": glm["shap_drivers"],
-            **glm["evidence"],
+            **model_evidence,
         }
-        effect = float((glm["effect"] + lgbm["effect"]) / 2)
-        support = min(glm["support"], lgbm["support"])
+        effect = float((effect_glm + effect_lgbm) / 2)
+        period = (
+            "all_products"
+            if family == "overcharging_everyone"
+            else glm["period"]
+        )
+        metric = (
+            "adjusted_price_markup_vs_store_across_products"
+            if family == "overcharging_everyone"
+            else glm["metric"]
+        )
         flags.append(
             ReviewFlag(
                 pattern_id=family,
                 risk_category=risk_category,
                 entity_scope=glm["entity_scope"],
                 entity_id=glm["entity_id"],
-                period=glm["period"],
+                period=period,
                 support=support,
-                metric=glm["metric"],
-                observed=glm["observed"],
-                expected=glm["expected"],
+                metric=metric,
+                observed=observed,
+                expected=expected,
                 effect=effect,
                 detector=detector,
                 evidence=evidence,
-                p_value=max(glm["p_value"], lgbm["p_value"]),
-                q_value=max(glm["q_value"], lgbm["q_value"]),
+                thresholds={
+                    "fdr_alpha": _ALPHA,
+                    "minimum_effect": min_effect,
+                    "agreement_required": ["glm", "lightgbm"],
+                },
+                p_value=p_value,
+                q_value=q_value,
                 exposure=max(effect, 0.0) * support if exposure_multiplier else None,
             )
         )
@@ -228,17 +312,40 @@ def _model_comparisons(
                 }
             )
     elif kind == "price_overall":
-        for advisor, cohort in rows.groupby("advisor_id", sort=True):
+        for (advisor, product), cohort in rows.groupby(
+            ["advisor_id", "primary_product"], sort=True
+        ):
             store = str(cohort["store_id"].iloc[0])
-            peers = rows[(rows["store_id"] == store) & (rows["advisor_id"] != advisor)]
+            peers = rows[
+                (rows["store_id"] == store)
+                & (rows["primary_product"] == product)
+                & (rows["advisor_id"] != advisor)
+            ]
             result_test = _welch(cohort["_residual"], peers["_residual"])
             if result_test is None:
                 continue
             effect, p_value = result_test
+            segment_effects = []
+            for segment, target_segment in cohort.groupby("segment", sort=True):
+                peer_segment = peers[peers["segment"] == segment]
+                if len(target_segment) < 10 or len(peer_segment) < 10:
+                    continue
+                segment_effects.append(
+                    {
+                        "segment": str(segment),
+                        "effect": float(
+                            target_segment["_residual"].mean()
+                            - peer_segment["_residual"].mean()
+                        ),
+                    }
+                )
+            positive_segments = sum(
+                item["effect"] >= 75 for item in segment_effects
+            )
             comparisons.append(
                 {
                     "model": model,
-                    "key": ("advisor_price", advisor),
+                    "key": ("advisor_price", advisor, product),
                     "effect": effect,
                     "p_value": p_value,
                     "support": len(cohort),
@@ -249,68 +356,83 @@ def _model_comparisons(
                     "observed": float(cohort["_residual"].mean()),
                     "expected": float(peers["_residual"].mean()),
                     "shap_drivers": shap_drivers,
-                    "evidence": {"comparison_deals": len(peers), "store_id": store},
+                    "evidence": {
+                        "comparison_deals": len(peers),
+                        "store_id": store,
+                        "product": str(product),
+                        "positive_segment_count": positive_segments,
+                        "compared_segments": segment_effects,
+                    },
                 }
             )
     return comparisons
 
 
 def _attachment_oe_flags(
-    deals: pd.DataFrame, result: OutcomeModelResult
+    deals: pd.DataFrame, product_results: dict[str, OutcomeModelResult]
 ) -> list[ReviewFlag]:
     model_tests: dict[str, list[dict]] = {"glm": [], "lightgbm": []}
     for model in model_tests:
-        predictions = (
-            result.glm_predictions if model == "glm" else result.lightgbm_predictions
-        )
-        indexed = pd.DataFrame(
-            {
-                "store_id": deals.loc[list(result.row_indices), "store_id"].to_numpy(),
-                "advisor_id": deals.loc[list(result.row_indices), "advisor_id"].to_numpy(),
-                "primary_product": deals.loc[list(result.row_indices), "primary_product"].to_numpy(),
-                "attached": result.observed,
-                "expected": predictions,
-            }
-        )
-        for (store, advisor, product), group in indexed.groupby(
-            ["store_id", "advisor_id", "primary_product"], sort=True
-        ):
-            if len(group) < 20:
-                continue
-            expected = float(group["expected"].sum())
-            variance = float((group["expected"] * (1 - group["expected"])).sum())
-            if variance <= 0:
-                continue
-            observed = int(group["attached"].sum())
-            peers = indexed[
-                (indexed["store_id"] == store)
-                & (indexed["primary_product"] == product)
-                & (indexed["advisor_id"] != advisor)
-            ]
-            prior_rate = float(peers["attached"].mean()) if not peers.empty else 0.3
-            shrunk_rate = shrink_proportion(
-                observed,
-                len(group),
-                prior_rate=prior_rate,
-                prior_weight=_SHRINKAGE_PRIOR_WEIGHT,
+        for product, result in product_results.items():
+            predictions = (
+                result.glm_predictions
+                if model == "glm"
+                else result.lightgbm_predictions
             )
-            shrunk_observed = shrunk_rate * len(group)
-            z_score = (shrunk_observed - expected) / np.sqrt(variance)
-            p_value = float(2 * norm.sf(abs(z_score)))
-            model_tests[model].append(
+            indexed = pd.DataFrame(
                 {
-                    "key": (str(store), str(advisor), str(product)),
-                    "advisor": str(advisor),
-                    "product": str(product),
-                    "support": len(group),
-                    "observed": shrunk_observed,
-                    "expected": expected,
-                    "effect": shrunk_observed - expected,
-                    "p_value": p_value,
-                    "prior_rate": prior_rate,
-                    "shrunken_rate": shrunk_rate,
+                    "store_id": deals.loc[
+                        list(result.row_indices), "store_id"
+                    ].to_numpy(),
+                    "advisor_id": deals.loc[
+                        list(result.row_indices), "advisor_id"
+                    ].to_numpy(),
+                    "attached": result.observed,
+                    "expected": predictions,
                 }
             )
+            for (store, advisor), group in indexed.groupby(
+                ["store_id", "advisor_id"], sort=True
+            ):
+                if len(group) < 20:
+                    continue
+                expected = float(group["expected"].sum())
+                variance = float(
+                    (group["expected"] * (1 - group["expected"])).sum()
+                )
+                if variance <= 0:
+                    continue
+                observed = int(group["attached"].sum())
+                peers = indexed[
+                    (indexed["store_id"] == store)
+                    & (indexed["advisor_id"] != advisor)
+                ]
+                if peers.empty:
+                    continue
+                prior_rate = float(peers["attached"].mean())
+                shrunk_rate = shrink_proportion(
+                    observed,
+                    len(group),
+                    prior_rate=prior_rate,
+                    prior_weight=_SHRINKAGE_PRIOR_WEIGHT,
+                )
+                shrunk_observed = shrunk_rate * len(group)
+                z_score = (shrunk_observed - expected) / np.sqrt(variance)
+                p_value = float(2 * norm.sf(abs(z_score)))
+                model_tests[model].append(
+                    {
+                        "key": (str(store), str(advisor), str(product)),
+                        "advisor": str(advisor),
+                        "product": product,
+                        "support": len(group),
+                        "observed": shrunk_observed,
+                        "expected": expected,
+                        "effect": shrunk_observed - expected,
+                        "p_value": p_value,
+                        "prior_rate": prior_rate,
+                        "shrunken_rate": shrunk_rate,
+                    }
+                )
         _adjust_pvalues(model_tests[model])
 
     by_key = {
@@ -331,8 +453,6 @@ def _attachment_oe_flags(
             or glm["effect"] * lgbm["effect"] <= 0
         ):
             continue
-        if key[2] != "GAP":
-            continue
         flags.append(
             ReviewFlag(
                 pattern_id="attach_oe",
@@ -347,12 +467,18 @@ def _attachment_oe_flags(
                 effect=(glm["effect"] + lgbm["effect"]) / 2,
                 detector="glm_lightgbm_attachment_oe",
                 evidence={
-                    "product": "GAP",
+                    "product": glm["product"],
                     "shrinkage_prior_weight": _SHRINKAGE_PRIOR_WEIGHT,
                     "glm_shrunken_rate": glm["shrunken_rate"],
                     "lightgbm_shrunken_rate": lgbm["shrunken_rate"],
                     "glm_q_value": glm["q_value"],
                     "lightgbm_q_value": lgbm["q_value"],
+                },
+                thresholds={
+                    "minimum_deals": 20,
+                    "shrinkage_prior_weight": _SHRINKAGE_PRIOR_WEIGHT,
+                    "fdr_alpha": _ALPHA,
+                    "agreement_required": ["glm", "lightgbm"],
                 },
                 p_value=max(glm["p_value"], lgbm["p_value"]),
                 q_value=max(glm["q_value"], lgbm["q_value"]),
@@ -429,6 +555,12 @@ def _rate_drift_flags(
                     "lightgbm_onset_month": lgbm["detected_month"],
                     "glm_q_value": glm["q_value"],
                     "lightgbm_q_value": lgbm["q_value"],
+                },
+                thresholds={
+                    "cusum_threshold": 2.0,
+                    "baseline_months": [1, 2, 3],
+                    "fdr_alpha": _ALPHA,
+                    "agreement_required": ["glm", "lightgbm"],
                 },
                 p_value=max(glm["p_value"], lgbm["p_value"]),
                 q_value=max(glm["q_value"], lgbm["q_value"]),
@@ -513,6 +645,11 @@ def _anomaly_flags(
                     "mean_features": {name: float(value) for name, value in means.items()},
                     "interpretation": "Unusual feature combination; requires human review.",
                 },
+                thresholds={
+                    "contamination": 0.03,
+                    "minimum_outlier_months": 2,
+                    "random_state": seed,
+                },
             )
         )
     return flags
@@ -520,7 +657,10 @@ def _anomaly_flags(
 
 def _merge_related_signals(flags: list[ReviewFlag]) -> list[ReviewFlag]:
     supplementary = {"attach_oe", "multivariate_anomaly"}
-    merged = list(flags)
+    merged = sorted(
+        flags,
+        key=lambda flag: flag.pattern_id in supplementary,
+    )
     removed: set[int] = set()
     for index, signal in enumerate(merged):
         if signal.pattern_id not in supplementary:
@@ -561,7 +701,12 @@ def run_engine(deals: pd.DataFrame, seed: int = 0) -> list[ReviewFlag]:
     data = _validate_deals(deals)
     flags = detect_rule_flags(data)
 
-    attachment = fit_outcome_models(data, target="attachment", seed=seed)
+    attachment = {
+        product: fit_outcome_models(
+            data, target="attachment", product=product, seed=seed
+        )
+        for product in ("GAP", "VSC", "maintenance", "tire_wheel")
+    }
     price = fit_outcome_models(data, target="price_markup", seed=seed)
     rate = fit_outcome_models(data, target="rate_markup", seed=seed)
     flags.extend(_attachment_oe_flags(data, attachment))
@@ -608,7 +753,7 @@ def run_engine(deals: pd.DataFrame, seed: int = 0) -> list[ReviewFlag]:
         )
     )
     flags.extend(_rate_drift_flags(data, rate, rate))
-    flags.extend(_anomaly_flags(data, attachment, price, rate, seed))
+    flags.extend(_anomaly_flags(data, attachment["GAP"], price, rate, seed))
     flags = _merge_related_signals(flags)
 
     flags.sort(

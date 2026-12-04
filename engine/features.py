@@ -12,8 +12,6 @@ _FEATURES = {
         "vehicle_value",
         "term_months",
         "coverage_months",
-        "primary_product",
-        "product_cost",
         "buy_rate",
         "store_id",
     ),

@@ -31,4 +31,4 @@ testpaths = ["tests"]
 packages = ["engine"]
 
 [tool.setuptools.package-data]
-engine = ["rules.yaml"]
+engine = ["generator.yaml", "rules.yaml"]

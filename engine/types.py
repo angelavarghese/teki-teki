@@ -19,6 +19,8 @@ class ReviewFlag:
     effect: float | None
     detector: str
     evidence: dict[str, Any] = field(default_factory=dict)
+    model_version: str = "0.1.0"
+    thresholds: dict[str, Any] = field(default_factory=dict)
     p_value: float | None = None
     q_value: float | None = None
     exposure: float | None = None
@@ -27,9 +29,19 @@ class ReviewFlag:
 
     @property
     def flag_id(self) -> str:
-        identity = "\x1f".join(
-            (self.pattern_id, self.entity_scope, self.entity_id, self.period)
+        identity_parts = [
+            self.pattern_id,
+            self.entity_scope,
+            self.entity_id,
+            self.period,
+            self.metric,
+        ]
+        identity_parts.extend(
+            f"{dimension}={self.evidence[dimension]!r}"
+            for dimension in ("product", "segment")
+            if dimension in self.evidence
         )
+        identity = "\x1f".join(identity_parts)
         digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
         return f"flag_{digest}"
 

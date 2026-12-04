@@ -23,14 +23,26 @@ class OutcomeModelResult:
     row_indices: tuple[int, ...]
 
 
-def _outcome_rows(deals: pd.DataFrame, target: str) -> tuple[pd.DataFrame, np.ndarray]:
+def _outcome_rows(
+    deals: pd.DataFrame, target: str, product: str | None = None
+) -> tuple[pd.DataFrame, np.ndarray]:
     if target == "attachment":
-        rows = deals
-        observed = rows["product_attached"].astype(int).to_numpy()
+        if product is None:
+            rows = deals
+            observed = rows["product_attached"].astype(int).to_numpy()
+        else:
+            if product not in set(deals["primary_product"].dropna().astype(str)):
+                raise ValueError(f"No deals found for product: {product}")
+            rows = deals[deals["primary_product"] == product]
+            observed = rows["product_attached"].astype(int).to_numpy()
     elif target == "price_markup":
+        if product is not None:
+            raise ValueError("product is only valid for attachment models")
         rows = deals[deals["product_attached"].astype(bool)]
         observed = (rows["product_price"] - rows["product_cost"]).to_numpy(dtype=float)
     elif target == "rate_markup":
+        if product is not None:
+            raise ValueError("product is only valid for attachment models")
         rows = deals
         observed = (rows["contract_rate"] - rows["buy_rate"]).to_numpy(dtype=float)
     else:
@@ -41,10 +53,13 @@ def _outcome_rows(deals: pd.DataFrame, target: str) -> tuple[pd.DataFrame, np.nd
 
 
 def fit_outcome_models(
-    deals: pd.DataFrame, target: str, seed: int = 0
+    deals: pd.DataFrame,
+    target: str,
+    seed: int = 0,
+    product: str | None = None,
 ) -> OutcomeModelResult:
     """Fit an explainable GLM and LightGBM without identity/segment features."""
-    rows, observed = _outcome_rows(deals, target)
+    rows, observed = _outcome_rows(deals, target, product=product)
     features = build_model_features(rows, target)
     categorical = list(features.select_dtypes(include=["object", "category"]).columns)
     numeric = [column for column in features.columns if column not in categorical]

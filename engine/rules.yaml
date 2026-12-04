@@ -1,19 +1,63 @@
 rules:
   gap_low_ltv:
     ltv_threshold: 0.8
+    citation:
+      document: Regulation Z (12 CFR Part 1026)
+      section: "§ 1026.4, GAP and debt cancellation coverage"
+      source: eCFR
+      url: https://www.ecfr.gov/current/title-12/chapter-X/part-1026/subpart-A/section-1026.4
   payment_packing:
     budget_tolerance: 5.0
     require_late_addition: true
+    minimum_store_deals: 100
+    minimum_store_packing_share: 0.08
+    citation:
+      document: FTC v. Asbury Automotive Group, Inc.
+      section: Add-on products and payment packing
+      source: Federal Trade Commission
+      url: https://www.ftc.gov/node/86118
   store_wide_payment_packing:
     minimum_deals_per_advisor: 3
     minimum_advisors: 10
+    citation:
+      document: FTC v. Asbury Automotive Group, Inc.
+      section: Add-on products and payment packing
+      source: Federal Trade Commission
+      url: https://www.ftc.gov/node/86118
+  late_product_addition:
+    minimum_deals: 100
+    minimum_share_over_peers: 0.08
+    citation:
+      document: FTC v. Asbury Automotive Group, Inc.
+      section: Add-on products and payment packing
+      source: Federal Trade Commission
+      url: https://www.ftc.gov/node/86118
+  budget_hugging:
+    minimum_deals: 100
+    minimum_share_over_peers: 0.08
+    tolerance: 5.0
+    citation:
+      document: FTC v. Asbury Automotive Group, Inc.
+      section: Add-on products and payment packing
+      source: Federal Trade Commission
+      url: https://www.ftc.gov/node/86118
   skipped_menu:
     minimum_deals: 100
     minimum_not_shown_rate: 0.4
     minimum_attach_rate: 0.55
+    citation:
+      document: CFPB Supervisory Highlights, Special Edition Auto Finance (October 2024)
+      section: Add-on products without consumer consent
+      source: Consumer Financial Protection Bureau
+      url: https://files.consumerfinance.gov/f/documents/cfpb_supervisory-highlights-special-ed-auto-finance_2024-10.pdf
   early_cancellation:
     minimum_attached_deals: 50
     minimum_cancellation_rate: 0.2
+    citation:
+      document: CFPB Supervisory Highlights, Special Edition Auto Finance (October 2024)
+      section: Add-on product refunds and cancellations
+      source: Consumer Financial Protection Bureau
+      url: https://files.consumerfinance.gov/f/documents/cfpb_supervisory-highlights-special-ed-auto-finance_2024-10.pdf
   shrinkage:
     prior_weight: 20
   multiple_testing:
