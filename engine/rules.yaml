@@ -1,0 +1,21 @@
+rules:
+  gap_low_ltv:
+    ltv_threshold: 0.8
+  payment_packing:
+    budget_tolerance: 5.0
+    require_late_addition: true
+  store_wide_payment_packing:
+    minimum_deals_per_advisor: 3
+    minimum_advisors: 10
+  skipped_menu:
+    minimum_deals: 100
+    minimum_not_shown_rate: 0.4
+    minimum_attach_rate: 0.55
+  early_cancellation:
+    minimum_attached_deals: 50
+    minimum_cancellation_rate: 0.2
+  shrinkage:
+    prior_weight: 20
+  multiple_testing:
+    method: fdr_bh
+    alpha: 0.05
