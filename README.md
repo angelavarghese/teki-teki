@@ -1,0 +1,138 @@
+# Wide Angle
+
+**An early-warning auditor for F&I patterns.** Tekion's Deal Guard checks one deal at a time.
+Wide Angle compares many deals across advisors, stores, customer segments and months, and flags
+risky patterns while every single deal still passes its own checks. A person reviews each flag
+and decides; nothing is automated against an advisor.
+
+Built by team **TekiTeki** (Angela Varghese, Aditi Shastri, Navyasri Pulipati) for
+**Tek-Qubit: Women of Impact, Edition 2**. Theme 2, *Data Analytics: Insights from Customer Data*,
+sub-topic *F&I Compliance & Fairness Auditor*. Semi-finals: 17 Dec 2026.
+
+> All data is synthetic: 14,000 deals with 12 planted patterns (one of them a decoy) and a
+> separate answer key used only for evaluation.
+
+## What it does
+
+- **Finds patterns no single-deal check can see.** Overpricing, rate markup gaps for customers
+  62 and over, unsuitable GAP sales, payment packing (including store-wide), skipped product menus,
+  pressure selling, unusual deal patterns, and problems that start mid-year at an advisor or a
+  whole store.
+- **Guards against false flags.** Expected-vs-actual models adjust for customer and deal mix; they
+  never see the advisor, segment or age. Benjamini-Hochberg correction handles testing many
+  advisors at once. Small groups are hidden and small samples are shrunk. A decoy advisor with a
+  high but legitimate attach rate checks that this works.
+- **Shows the evidence.** Each flag has a case page with a peer comparison, a trend with the
+  onset month, a breakdown, example deals, and a plain-language note on how it was detected.
+- **An AI assistant that can't make up numbers.** Ask in text or by voice. It answers only through
+  read-only tools over the engine's results, shows every lookup, and checks every number in its
+  reply against the data. It proposes decisions, and a person confirms them.
+- **Writes for you.** A one-click brief for compliance on each case page, and an AI-summarised
+  digest of what needs attention this period.
+
+## Results
+
+Thresholds were frozen before testing. Each run uses a fresh synthetic dataset, and 3 of the 11
+datasets were never looked at while the detectors were changed.
+
+| | 11 fresh datasets |
+|---|---|
+| 10 of the 11 planted problems | caught **11/11** each |
+| The hardest case (a price gap for one segment on a handful of deals) | **10/11** |
+| Decoy advisor (high attach explained by customer mix) | **never flagged** |
+| Innocent advisors or stores flagged | **0** |
+
+Details: [docs/03_DETECTION_ENGINE.md](docs/03_DETECTION_ENGINE.md).
+
+## Quick start
+
+Needs Python 3.12+ and Node 20+ (tested on Python 3.12, Node 22, Windows).
+
+```
+python -m venv .venv
+.venv\Scripts\activate                 # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python -m wideangle.run                # score the data -> outputs/ (about 10 s)
+uvicorn backend.app:app --port 8000    # API; interactive docs at http://127.0.0.1:8000/docs
+```
+
+In a second terminal:
+
+```
+cd frontend
+npm install
+npm run dev                            # open http://127.0.0.1:5173
+```
+
+**AI chat and voice (optional).** Copy `.env.example` to `.env` and add a free
+[Groq](https://console.groq.com/keys) and/or [Gemini](https://aistudio.google.com/apikey) key, then
+restart the API. Without a key, everything else works and the chat drawer runs in preview mode.
+
+**Before a demo:** run `python -m backend.prewarm` to cache and check the scripted answers. Then
+restart the API, because it reads the cache at startup.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `python -m wideangle.run` | Score the shipped dataset, print the scorecard, write `outputs/` |
+| `python -m wideangle.run --input my_deals.csv` | Score any CSV with the same columns |
+| `python -m wideangle.run --seeds 42 999 7` | Generate fresh data per seed and report hit rates |
+| `pytest -q` | 50 tests, about a minute; no network or API quota needed |
+| `python -m backend.prewarm [--refresh]` | Warm and check the demo answers, case briefs and digest |
+
+## How it fits together
+
+```
+deals CSV ──► wideangle/  engine: features → expected-vs-actual models → 11 detectors
+                          └─► outputs/flags.csv (one ranked flags table)
+                                   │
+                                   ▼
+              backend/    FastAPI ─┬─► REST: flags, cases, heatmap, decisions, digest, briefs
+                                   └─► /api/chat: LLM ⇄ 11 read-only tools, number check, cache
+                                         Groq → Gemini → Groq fallback · Whisper for voice
+                                   │
+                                   ▼
+              frontend/   React app (T1-style): action center, risk queue, patterns,
+                          case pages, decision log, Ask drawer (text + voice)
+```
+
+## Project layout
+
+| Path | What it is |
+|---|---|
+| `wideangle/` | Engine: `generate.py` (synthetic data), `models.py`, `detectors.py`, `evaluate.py`, `queries.py` (shared read-only queries), `run.py` (CLI), `config.py` (frozen thresholds) |
+| `backend/` | `app.py` (API), `tools.py` (assistant tools), `chat.py` (tool loop and number check), `llm_client.py` (provider fallback, Whisper), `briefs.py` (case brief and digest), `chat_cache.py` + `prewarm.py` (answer cache), `decisions.py` (append-only decision log) |
+| `frontend/` | React + TypeScript + Vite web app |
+| `tests/` | Engine, API, tool and chat tests (a scripted fake LLM, so no network) |
+| `tekiteki-assets-sat/` | Datasets (`fairdesk_synthetic_deals_v5.csv` is current; v4 is the original), answer keys, product catalog, the original Colab notebook |
+| `docs/` | Project docs (below) |
+| `outputs/` | Generated: flags, scored deals, scorecards, decision log, answer cache (git-ignored) |
+| `TekiTeki_2.pdf` | The idea-round pitch deck |
+
+The code and data files sometimes use the earlier working name *FairDesk*.
+
+## Docs
+
+| Doc | For |
+|---|---|
+| [01 Project overview](docs/01_PROJECT_OVERVIEW.md) | The problem, the pitch, how it fits Tekion's products |
+| [02 Data](docs/02_DATA.md) | The synthetic dataset and the planted scenarios |
+| [03 Detection engine](docs/03_DETECTION_ENGINE.md) | Models, detectors, evaluation and results |
+| [04 Status and gaps](docs/04_STATUS_GAPS_NEXT_STEPS.md) | Known weak spots and what isn't built |
+| [05 Chatbot, voice and web plan](docs/05_CHATBOT_VOICE_WEB_PLAN.md) | Design of the assistant, and why Groq/Gemini |
+| [06 Build plan](docs/06_BUILD_PLAN.md) | Phases up to 17 Dec, with status |
+| [07 Demo script](docs/07_DEMO_SCRIPT.md) | The 5-minute demo, checklist and fallbacks |
+| [08 Deck updates](docs/08_DECK_UPDATES.md) | What to change in the deck, with the numbers to quote |
+| [09 What we built](docs/09_WHAT_WE_BUILT.md) | Everything built so far, in one place |
+
+## Limits
+
+- **Synthetic data only.** Real-data validation needs Tekion's deal schema and Deal Guard's
+  event feed, which are not simulated here.
+- **The deck's "attach flat across credit tiers" check isn't built.** In this synthetic data,
+  attach barely depends on credit tier, so it can't be detected; it needs data with a real
+  credit-tier pattern.
+- **Models are fitted on all deals,** including the planted ones. A pilot should fit them on a
+  reference period.
+- **Flags are screening signals for human review,** not findings of wrongdoing.
