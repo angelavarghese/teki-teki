@@ -1,4 +1,4 @@
-"""Chat loop tests with a scripted fake LLM (no network, no API quota). Run: pytest -q"""
+"""Chat loop tests with a scripted fake LLM (no network, no API quota)."""
 import json
 from types import SimpleNamespace as NS
 
@@ -7,6 +7,7 @@ import pytest
 
 from backend.chat import grounding_check, run_chat
 from backend.llm_client import LLMUnavailable
+from backend.tools import run_tool
 from wideangle import config as C
 from wideangle.queries import WideAngleData
 
@@ -39,14 +40,24 @@ def data():
     if (out / "flags.csv").exists():
         return WideAngleData.load(out)
     from wideangle.engine import run_engine
-    scored, flags = run_engine(pd.read_csv(C.DEFAULT_DEALS_CSV))
+    scored, flags = run_engine(
+        pd.read_csv(C.DEFAULT_DEALS_CSV),
+        reference_deals=pd.read_csv(C.V6_REFERENCE_DEALS_CSV),
+    )
     return WideAngleData.from_frames(scored, flags)
 
 
 def test_tool_then_answer_flow(data):
+    result = run_tool(
+        data, "compare_to_peers", {"entity_id": "adv_19", "metric": "price_residual"}
+    )
+    value = result["value"]
+    peer_median = result["peer_median"]
+    n = result["n"]
     llm = FakeLLM([call("compare_to_peers", {"entity_id": "adv_19", "metric": "price_residual"}),
-                   say("Advisor 19 prices about $221 above expectation, against a peer median of "
-                       "-$10 (n=350). Suggested next step: review example deals.")])
+                   say(f"Advisor 19 prices about ${value:.2f} above expectation, against a peer "
+                       f"median of ${peer_median:.2f} (n={n}). Suggested next step: review "
+                       "example deals.")])
     events = list(run_chat(data, llm, [{"role": "user", "content": "Is advisor 19 overcharging?"}]))
     types = [e["type"] for e in events]
     assert types == ["status", "tool_call", "tool_result", "answer", "grounding", "done"]
@@ -114,8 +125,11 @@ def test_grounding_accepts_percent_of_share_and_differences():
     assert g["unverified"] == [], g
 
 
-def test_grounding_k_suffix_and_prompt_facts():
-    g = grounding_check("No flags across 14K deals and 40 advisors; 14,000 deals in total.", [])
+def test_grounding_k_suffix_and_tool_facts():
+    g = grounding_check(
+        "No flags across 14K deals and 40 advisors; 14,000 deals in total.",
+        [{"deals": 14000, "advisors": 40}],
+    )
     assert g["unverified"] == [], g
 
 

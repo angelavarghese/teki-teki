@@ -5,6 +5,35 @@ numpy and pandas (it runs in Google Colab). The generator deliberately writes **
 No derived flags, residuals or O/E ratios are stored; the engine has to compute them, which keeps
 the test honest.
 
+## Current default: v6 synthetic benchmark
+
+The app and CLI default to `fairdesk_synthetic_deals_v6.csv`. It retains all 14,000 v5 rows as the
+first evaluation cohort, then appends three synthetic population stress profiles, for 48,368
+evaluation deals total. The profiles are deliberately varied test conditions, not estimates of
+real dealership populations:
+
+| Profile | Population variation | Evaluation/reference use |
+|---|---|---|
+| `legacy_v5` | Original v5 mix and planted scenarios | Evaluation only |
+| `used_credit_mix` | 20% new vehicles; more subprime/thin-file customers | Evaluation and clean reference |
+| `new_prime_mix` | 65% new vehicles; more super-prime/prime customers | Evaluation and clean reference |
+| `heterogeneous_holdout` | 45% new vehicles, wider store/advisor baseline spreads, varied deal counts | Held-out evaluation only |
+
+Baseline models are trained on the separate `fairdesk_reference_deals_v6.csv` sample from the two
+development profiles. It contains clean generated deals only; the held-out profile is never used
+for reference fitting. The profile manifest (`fairdesk_profile_manifest_v6.csv`) records each
+deal's profile and evaluation/reference split. The multi-label truth table
+(`fairdesk_scenario_truth_v6.csv`) records every scenario affecting a deal, including overlaps;
+it avoids relying on the legacy last-write-wins `planted_scenario` label. The answer key is
+`fairdesk_answer_key_v6.csv`.
+
+The v6 scorecard reports exact category/entity precision separately from flag relevance. Exact
+precision counts only flags matching the expected category and entity (plus segment/product where
+specified); relevance also counts cross-category flags on an entity participating in another
+positive planted scenario. False positives are flags on entities with no positive planted issue.
+Metrics are reported overall and by evaluation profile. No real or anonymized data is included;
+real-world validation remains deferred.
+
 ## Generator versions (all still in the notebook)
 
 | Cell | Version | Scenarios | Notes |
@@ -12,9 +41,9 @@ the test honest.
 | 0 | v1 | 4 + decoy | 4 products, fixed timestamps (600/1800/2400 s), 4,800 deals |
 | 2 | v2 | 10 + decoy | Added skipped menu, pressure selling, overcharging, onset drift, multivariate anomaly |
 | 3 | v3 | 10 + decoy | Intermediate version |
-| 5 / 7 | **v4 (current)** | 10 + decoy | 6 catalog products, new vs used cars, realistic loan amortisation, whole-dollar budgets, varied timestamps that always run in order |
+| 5 / 7 | v4 (original packaged baseline) | 10 + decoy | 6 catalog products, new vs used cars, realistic loan amortisation, whole-dollar budgets, varied timestamps that always run in order |
 
-The shipped CSV comes from **cell 7**: `generate_fairdesk_synthetic_data_v4(deals_per_advisor=350, seed=42)`.
+The original v4 CSV comes from **cell 7**: `generate_fairdesk_synthetic_data_v4(deals_per_advisor=350, seed=42)`.
 
 ## Shape of the v4 dataset
 

@@ -171,17 +171,35 @@ class WideAngleData:
     flags: pd.DataFrame   # flags table
 
     @classmethod
-    def load(cls, out_dir: Path = C.DEFAULT_OUT_DIR, input_csv: Path = C.DEFAULT_DEALS_CSV):
-        """Load engine outputs, or run the engine (and save outputs) if they don't exist."""
+    def load(
+        cls,
+        out_dir: Path = C.DEFAULT_OUT_DIR,
+        input_csv: Path = C.DEFAULT_DEALS_CSV,
+        reference_csv: Path | None = None,
+    ):
+        """Load matching engine outputs, or score the selected input/reference datasets."""
+        from .cache import cache_manifest_matches, write_cache_manifest
+
+        input_csv = Path(input_csv)
+        if reference_csv is None and input_csv.resolve() == C.DEFAULT_DEALS_CSV.resolve():
+            reference_csv = C.V6_REFERENCE_DEALS_CSV
         flags_p, deals_p = out_dir / "flags.csv", out_dir / "scored_deals.csv"
-        if flags_p.exists() and deals_p.exists():
+        manifest_p = out_dir / "engine_cache_manifest.json"
+        if (
+            flags_p.exists()
+            and deals_p.exists()
+            and cache_manifest_matches(manifest_p, input_csv, reference_csv)
+        ):
             deals, flags = pd.read_csv(deals_p), pd.read_csv(flags_p)
         else:
             from .engine import run_engine
-            deals, flags = run_engine(pd.read_csv(input_csv))
+
+            reference = pd.read_csv(reference_csv) if reference_csv is not None else None
+            deals, flags = run_engine(pd.read_csv(input_csv), reference_deals=reference)
             out_dir.mkdir(parents=True, exist_ok=True)
             deals.to_csv(deals_p, index=False)
             flags.to_csv(flags_p, index=False)
+            write_cache_manifest(manifest_p, input_csv, reference_csv)
         return cls(_prepare(deals), flags)
 
     @classmethod

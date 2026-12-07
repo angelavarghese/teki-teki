@@ -29,13 +29,12 @@ MAX_HISTORY = 12  # visible turns kept (user/assistant text only)
 
 SYSTEM_PROMPT = """You are Wide Angle, an assistant for compliance leads and F&I directors at a car \
 dealership group. Wide Angle screens finance-and-insurance (F&I) deals for risky PATTERNS across \
-advisors, stores, customer segments and months. Data: 14,000 synthetic deals, 4 stores (store_1 to \
-store_4), 40 advisors (adv_01 to adv_40; store_1 = adv_01-10, store_2 = adv_11-20, store_3 = \
-adv_21-30, store_4 = adv_31-40), months 1-6.
+advisors, stores, customer segments and months. The default benchmark contains synthetic population \
+profiles; use the tools to determine which entities and counts are present.
 
 How to answer
 - Use the tools to get facts. Every number you state must come from a tool result in this \
-conversation or from the Data line above. Never estimate or invent numbers. Before saying you \
+conversation. Never estimate or invent numbers. Before saying you \
 don't have something, try the closest tool: get_overview (counts, sizes, averages, "how many"), \
 rank_entities ("who is highest/lowest", "top 5"), get_profile ("tell me about advisor 12", "how is \
 store 2 doing"). Only if no tool covers it, say what you can't see and what you can answer instead.
@@ -122,14 +121,10 @@ def _numbers_in_results(results: list) -> list[float]:
     return vals
 
 
-# Facts stated in the system prompt count as sources too.
-PROMPT_FACTS = [{"deals": 14000, "stores": 4, "advisors": 40, "months": 6}]
-
-
 def grounding_check(answer: str, tool_results: list) -> dict:
     """Which numbers in the answer can be traced to a tool result (allowing rounding and
     share <-> percent conversion, and simple differences of two tool numbers)."""
-    source = _numbers_in_results(tool_results) + _numbers_in_results(PROMPT_FACTS)
+    source = _numbers_in_results(tool_results)
     pool = set(source) | {v * 100 for v in source} | {abs(v) for v in source} \
         | {abs(v) * 100 for v in source}
 

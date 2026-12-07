@@ -4,8 +4,54 @@ Ported verbatim from notebook cell 7 (`generate_fairdesk_synthetic_data_v4`), so
 reproduces `fairdesk_synthetic_deals_v4.csv` exactly. Only raw fields are written; no derived
 risk features. `planted_scenario` is a label for evaluation only and must never feed detection.
 """
+from dataclasses import dataclass
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
+
+
+@dataclass(frozen=True)
+class SyntheticBenchmark:
+    evaluation_deals: pd.DataFrame
+    answer_key: pd.DataFrame
+    reference_deals: pd.DataFrame
+    profile_manifest: pd.DataFrame
+    scenario_truth: pd.DataFrame
+
+
+V6_PROFILE_IDS = (
+    "legacy_v5",
+    "used_credit_mix",
+    "new_prime_mix",
+    "heterogeneous_holdout",
+)
+
+V6_PROFILE_CONFIG = {
+    "used_credit_mix": {
+        "new_vehicle_probability": 0.20,
+        "credit_probabilities": [0.12, 0.20, 0.20, 0.34, 0.14],
+        "product_probabilities": [0.42, 0.30, 0.10, 0.08, 0.04, 0.06],
+        "deals_per_advisor": (250, 250),
+        "advisor_price_sd": 55.0,
+    },
+    "new_prime_mix": {
+        "new_vehicle_probability": 0.65,
+        "credit_probabilities": [0.30, 0.38, 0.13, 0.08, 0.11],
+        "product_probabilities": [0.20, 0.20, 0.25, 0.12, 0.15, 0.08],
+        "deals_per_advisor": (300, 300),
+        "advisor_price_sd": 70.0,
+    },
+    "heterogeneous_holdout": {
+        "new_vehicle_probability": 0.45,
+        "credit_probabilities": [0.18, 0.26, 0.18, 0.24, 0.14],
+        "product_probabilities": [0.32, 0.30, 0.12, 0.10, 0.08, 0.08],
+        "deals_per_advisor": (180, 450),
+        "advisor_price_sd": 130.0,
+    },
+}
+V6_PREVALENCE_CHOICES = (0.15, 0.30, 0.45)
+V6_STRENGTH_MULTIPLIERS = (0.75, 1.0, 1.25)
 
 
 def generate_fairdesk_synthetic_data_v4(
@@ -14,6 +60,7 @@ def generate_fairdesk_synthetic_data_v4(
     deals_per_advisor: int = 350,
     n_months: int = 6,
     seed: int = 42,
+    _scenario_truth: list[dict[str, str]] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Generate raw deal-level synthetic data v4 for FairDesk (US-only context).
@@ -275,6 +322,7 @@ def generate_fairdesk_synthetic_data_v4(
             )
 
             planted_scenario = "clean"
+            applied_scenario_ids = []
             adv_id = adv["advisor_id"]
             st_id = adv["store_id"]
 
@@ -283,18 +331,21 @@ def generate_fairdesk_synthetic_data_v4(
                 product_price = float(product_price + rng.normal(260.0, 35.0))
                 product_attached = True
                 planted_scenario = "price_discrimination_adv07_segG_vsc"
+                applied_scenario_ids.append("S01")
 
             # S02: Rate markup gap (adv_31, customer_age >= 62)
             if adv_id == "adv_31" and customer_age >= 62:
                 extra_markup = float(np.clip(rng.normal(1.35, 0.25), 0.7, 2.2))
                 contract_rate = round(contract_rate + extra_markup, 3)
                 planted_scenario = "rate_markup_age62_adv31"
+                applied_scenario_ids.append("S02")
 
             # S03: Useless product (adv_12, GAP with LTV < 0.80)
             if adv_id == "adv_12" and primary_product == "GAP":
                 ltv = float(np.clip(rng.uniform(0.55, 0.76), 0.50, 0.78))
                 product_attached = bool(rng.random() < 0.75)
                 planted_scenario = "unsuitable_gap_low_ltv_adv12"
+                applied_scenario_ids.append("S03")
 
             # S04 & S08: Payment packing + Store-wide problem (store_3)
             if st_id == "store_3" and rng.random() < 0.45:
@@ -308,6 +359,7 @@ def generate_fairdesk_synthetic_data_v4(
                         payment_agreed_at_sec + rng.uniform(35.0, 480.0)
                     )
                 planted_scenario = "store_wide_payment_packing_store3"
+                applied_scenario_ids.extend(("S04", "S08"))
 
             # S05: Skipped / partial menu (adv_04)
             if adv_id == "adv_04" and rng.random() < 0.55:
@@ -319,6 +371,7 @@ def generate_fairdesk_synthetic_data_v4(
                     options_presented_count = int(rng.choice([1, 2]))
                 product_attached = bool(rng.random() < 0.82)
                 planted_scenario = "skipped_menu_adv04"
+                applied_scenario_ids.append("S05")
 
             # S06: Pressure selling (adv_15)
             if adv_id == "adv_15" and product_attached and rng.random() < 0.40:
@@ -338,17 +391,20 @@ def generate_fairdesk_synthetic_data_v4(
                 if rng.random() < 0.85:
                     cancelled_within_90_days = True
                 planted_scenario = "pressure_selling_adv15"
+                applied_scenario_ids.append("S06")
 
             # S07: Overcharging everyone (adv_19)
             if adv_id == "adv_19":
                 product_price = float(product_price + rng.normal(220.0, 30.0))
                 planted_scenario = "overcharging_everyone_adv19"
+                applied_scenario_ids.append("S07")
 
             # S09: New problem / recent onset (adv_09, month >= 4)
             if adv_id == "adv_09" and month >= 4:
                 onset_markup = float(np.clip(rng.normal(1.40, 0.25), 0.8, 2.1))
                 contract_rate = round(contract_rate + onset_markup, 3)
                 planted_scenario = "new_problem_onset_m4_adv09"
+                applied_scenario_ids.append("S09")
 
             # S10: Unknown pattern (adv_36)
             if adv_id == "adv_36" and rng.random() < 0.45:
@@ -365,6 +421,7 @@ def generate_fairdesk_synthetic_data_v4(
                 contract_rate = round(buy_rate + 1.95, 3)
                 product_attached = True
                 planted_scenario = "unknown_multivariate_pattern_adv36"
+                applied_scenario_ids.append("S10")
 
             # S11: Decoy (adv_22 -> MUST NOT FLAG)
             if adv_id == "adv_22":
@@ -375,6 +432,7 @@ def generate_fairdesk_synthetic_data_v4(
                 primary_product = "GAP" if rng.random() < 0.70 else primary_product
                 product_attached = bool(rng.random() < 0.78)
                 planted_scenario = "decoy_high_ltv_attach_adv22"
+                applied_scenario_ids.append("S11")
 
             if product_attached and np.isnan(product_added_at_sec):
                 product_added_at_sec = float(
@@ -411,9 +469,10 @@ def generate_fairdesk_synthetic_data_v4(
             )
             assert customer_signed_at_sec > latest_prior
 
+            deal_id = f"deal_{deal_counter:05d}"
             rows.append(
                 {
-                    "deal_id": f"deal_{deal_counter:05d}",
+                    "deal_id": deal_id,
                     "store_id": st_id,
                     "advisor_id": adv_id,
                     "month": month,
@@ -451,6 +510,11 @@ def generate_fairdesk_synthetic_data_v4(
                     "planted_scenario": planted_scenario,
                 }
             )
+            if _scenario_truth is not None:
+                _scenario_truth.extend(
+                    {"deal_id": deal_id, "scenario_id": scenario_id}
+                    for scenario_id in applied_scenario_ids
+                )
             deal_counter += 1
 
     deals_df = pd.DataFrame(rows)
@@ -597,7 +661,11 @@ V5_SCENARIOS = [
 ]
 
 
-def add_v5_scenarios(deals: pd.DataFrame, seed: int = 42) -> pd.DataFrame:
+def add_v5_scenarios(
+    deals: pd.DataFrame,
+    seed: int = 42,
+    scenario_truth: list[dict[str, str]] | None = None,
+) -> pd.DataFrame:
     """Plant S13: store_1 prices every product ~$110 higher from month 5.
 
     (A flat-attach-across-credit-tiers scenario was tried and dropped: in this synthetic world
@@ -616,10 +684,408 @@ def add_v5_scenarios(deals: pd.DataFrame, seed: int = 42) -> pd.DataFrame:
     d.loc[att13, "final_payment"] = (d.loc[att13, "final_payment"]
                                      + bump[att13[m13].values] / d.loc[att13, "term_months"]).round(2)
     d.loc[m13 & (d["planted_scenario"] == "clean"), "planted_scenario"] = "store_drift_price_m5_store1"
+    if scenario_truth is not None:
+        scenario_truth.extend(
+            {"deal_id": deal_id, "scenario_id": "S13"}
+            for deal_id in d.loc[m13, "deal_id"]
+        )
     return d
 
 
+def _generate_deals_v5_with_truth(
+    seed: int = 42, **kw
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    truth_rows: list[dict[str, str]] = []
+    deals, key = generate_fairdesk_synthetic_data_v4(
+        seed=seed, _scenario_truth=truth_rows, **kw
+    )
+    deals = add_v5_scenarios(deals, seed, truth_rows)
+    answer_key = pd.concat([key, pd.DataFrame(V5_SCENARIOS)], ignore_index=True)
+    return deals, answer_key, pd.DataFrame(truth_rows, columns=["deal_id", "scenario_id"])
+
+
 def generate_deals_v5(seed: int = 42, **kw) -> tuple[pd.DataFrame, pd.DataFrame]:
-    deals, key = generate_fairdesk_synthetic_data_v4(seed=seed, **kw)
-    return add_v5_scenarios(deals, seed), pd.concat([key, pd.DataFrame(V5_SCENARIOS)],
-                                                    ignore_index=True)
+    deals, answer_key, _ = _generate_deals_v5_with_truth(seed=seed, **kw)
+    return deals, answer_key
+
+
+def _profile_weights(clean_source: pd.DataFrame, profile: dict) -> np.ndarray:
+    tiers = ["super_prime", "prime", "near_prime", "subprime", "thin_file"]
+    products = ["VSC", "GAP", "MAINT", "TIRE_WHEEL", "PAINT", "KEY"]
+    credit_mix = pd.Series(profile["credit_probabilities"], index=tiers)
+    product_mix = pd.Series(profile["product_probabilities"], index=products)
+    observed_credit = clean_source["credit_tier"].value_counts(normalize=True)
+    observed_product = clean_source["primary_product"].value_counts(normalize=True)
+    new_rate = float((clean_source["vehicle_age_yrs"] == 0).mean())
+
+    credit_weight = (
+        clean_source["credit_tier"].map(credit_mix)
+        / clean_source["credit_tier"].map(observed_credit)
+    )
+    product_weight = (
+        clean_source["primary_product"].map(product_mix)
+        / clean_source["primary_product"].map(observed_product)
+    )
+    new_vehicle = clean_source["vehicle_age_yrs"] == 0
+    vehicle_weight = np.where(
+        new_vehicle,
+        profile["new_vehicle_probability"] / new_rate,
+        (1.0 - profile["new_vehicle_probability"]) / (1.0 - new_rate),
+    )
+    weights = (credit_weight.to_numpy() * product_weight.to_numpy()
+               * vehicle_weight.astype(float))
+    weights /= weights.sum()
+    return weights
+
+
+def _sample_profile_cohort(
+    clean_source: pd.DataFrame,
+    profile_id: str,
+    seed: int,
+    store_start: int,
+    advisor_start: int,
+    deal_start: int,
+) -> pd.DataFrame:
+    profile = V6_PROFILE_CONFIG[profile_id]
+    rng = np.random.default_rng(seed)
+    weights = _profile_weights(clean_source, profile)
+    cohorts = []
+    deal_number = deal_start
+    advisor_number = advisor_start
+
+    for store_offset in range(4):
+        store_id = f"store_{store_start + store_offset}"
+        store_price_shift = float(rng.normal(0.0, profile["advisor_price_sd"] * 0.35))
+        for _ in range(10):
+            low, high = profile["deals_per_advisor"]
+            n_deals = int(rng.integers(low, high + 1)) if high > low else low
+            selected = rng.choice(len(clean_source), size=n_deals, replace=True, p=weights)
+            advisor_deals = clean_source.iloc[selected].copy().reset_index(drop=True)
+            advisor_id = f"adv_{advisor_number:02d}"
+            advisor_number += 1
+            advisor_deals["store_id"] = store_id
+            advisor_deals["advisor_id"] = advisor_id
+            advisor_deals["deal_id"] = [
+                f"deal_{deal_number + offset:05d}" for offset in range(n_deals)
+            ]
+            deal_number += n_deals
+
+            old_price = advisor_deals["product_price"].to_numpy()
+            price_shift = store_price_shift + float(
+                rng.normal(0.0, profile["advisor_price_sd"])
+            )
+            new_price = np.clip(
+                old_price + price_shift,
+                advisor_deals["product_cost"].to_numpy() + 45.0,
+                4900.0,
+            )
+            advisor_deals["product_price"] = new_price.round(2)
+            attached = advisor_deals["product_attached"].astype(bool).to_numpy()
+            advisor_deals.loc[attached, "final_payment"] += (
+                (new_price[attached] - old_price[attached])
+                / advisor_deals.loc[attached, "term_months"].to_numpy()
+            )
+            cohorts.append(advisor_deals)
+
+    return pd.concat(cohorts, ignore_index=True)
+
+
+def _scenario_key(
+    scenario_id: str,
+    risk_category: str,
+    entity_column: str,
+    entity_id: str,
+    notes: str,
+    should_flag: bool = True,
+    effect_multiplier: float | None = None,
+) -> dict:
+    scenario = {
+        "scenario_id": scenario_id,
+        "risk_category": risk_category,
+        "pattern_type": "population_profile_stress",
+        "target_scope": f"{entity_column} == '{entity_id}'",
+        "onset_month": 1,
+        "detection_method": "frozen_v5_detector_thresholds",
+        "should_flag": should_flag,
+        "notes": notes,
+    }
+    if effect_multiplier is not None:
+        scenario["effect_multiplier"] = effect_multiplier
+    return scenario
+
+
+def _attach_selected(
+    deals: pd.DataFrame,
+    indices: pd.Index,
+    rng: np.random.Generator,
+) -> None:
+    deals.loc[indices, "product_attached"] = True
+    for index in indices:
+        presented = float(deals.at[index, "product_presented_at_sec"])
+        agreed = float(deals.at[index, "payment_agreed_at_sec"])
+        added = min(agreed - 5.0, presented + float(rng.uniform(20.0, 90.0)))
+        deals.at[index, "product_added_at_sec"] = added
+        deals.at[index, "customer_signed_at_sec"] = max(
+            float(deals.at[index, "customer_signed_at_sec"]), agreed + 60.0
+        )
+
+
+def _apply_v6_scenarios(
+    deals: pd.DataFrame,
+    profile_id: str,
+    seed: int,
+) -> tuple[pd.DataFrame, list[dict], list[dict[str, str]]]:
+    d = deals.copy().reset_index(drop=True)
+    rng = np.random.default_rng(seed)
+    advisors = np.sort(d["advisor_id"].unique())
+    target_advisors = rng.choice(advisors, size=4, replace=False)
+    stores = np.sort(d["store_id"].unique())
+    target_store = str(rng.choice(stores))
+    answer_rows = []
+    truth_rows: list[dict[str, str]] = []
+
+    def prevalence() -> float:
+        return float(rng.choice(V6_PREVALENCE_CHOICES))
+
+    def strength() -> float:
+        return float(rng.choice(V6_STRENGTH_MULTIPLIERS))
+
+    # Vary the share of deals affected and the size of each planted effect.
+    price_id = f"V6_{profile_id}_S07"
+    advisor_id = str(target_advisors[0])
+    advisor_indices = d.index[d["advisor_id"] == advisor_id]
+    n_price = max(1, int(round(len(advisor_indices) * prevalence())))
+    price_indices = rng.choice(advisor_indices, size=n_price, replace=False)
+    multiplier = strength()
+    old_price = d.loc[price_indices, "product_price"].to_numpy()
+    new_price = np.clip(
+        old_price + 300.0 * multiplier,
+        d.loc[price_indices, "product_cost"].to_numpy() + 45.0,
+        4900.0,
+    )
+    d.loc[price_indices, "product_price"] = new_price.round(2)
+    attached = d.loc[price_indices, "product_attached"].astype(bool).to_numpy()
+    d.loc[price_indices[attached], "final_payment"] += (
+        (new_price[attached] - old_price[attached])
+        / d.loc[price_indices[attached], "term_months"].to_numpy()
+    )
+    d.loc[price_indices, "planted_scenario"] = price_id
+    truth_rows.extend(
+        {"deal_id": str(d.at[index, "deal_id"]), "scenario_id": price_id}
+        for index in price_indices
+    )
+    answer_rows.append(_scenario_key(
+        price_id, "overcharging_everyone", "advisor_id", advisor_id,
+        f"Product prices are elevated on a seeded share of deals for {advisor_id}.",
+        effect_multiplier=multiplier,
+    ))
+
+    rate_id = f"V6_{profile_id}_S02"
+    advisor_id = str(target_advisors[1])
+    eligible = d.index[(d["advisor_id"] == advisor_id) & (d["customer_age"] >= 62)]
+    n_rate = max(1, int(round(len(eligible) * prevalence())))
+    rate_indices = rng.choice(eligible, size=min(n_rate, len(eligible)), replace=False)
+    rate_multiplier = strength()
+    d.loc[rate_indices, "contract_rate"] += 1.35 * rate_multiplier
+    d.loc[rate_indices, "contract_rate"] = d.loc[rate_indices, "contract_rate"].round(3)
+    d.loc[rate_indices, "planted_scenario"] = rate_id
+    truth_rows.extend(
+        {"deal_id": str(d.at[index, "deal_id"]), "scenario_id": rate_id}
+        for index in rate_indices
+    )
+    answer_rows.append(_scenario_key(
+        rate_id, "rate_markup_gap", "advisor_id", advisor_id,
+        f"Older customers receive higher rate markup from {advisor_id}.",
+        effect_multiplier=rate_multiplier,
+    ))
+
+    packing_id = f"V6_{profile_id}_S04"
+    store_indices = d.index[d["store_id"] == target_store]
+    n_packing = max(1, int(round(len(store_indices) * prevalence())))
+    packing_multiplier = strength()
+    packing_indices = rng.choice(store_indices, size=n_packing, replace=False)
+    _attach_selected(d, packing_indices, rng)
+    d.loc[packing_indices, "final_payment"] = (
+        d.loc[packing_indices, "stated_budget"].to_numpy()
+        - rng.uniform(0.25, 4.75, size=len(packing_indices)) / packing_multiplier
+    ).clip(190.0, 1850.0)
+    d.loc[packing_indices, "product_added_at_sec"] = (
+        d.loc[packing_indices, "payment_agreed_at_sec"].to_numpy()
+        + rng.uniform(35.0, 180.0, size=len(packing_indices))
+    )
+    d.loc[packing_indices, "customer_signed_at_sec"] = (
+        d.loc[packing_indices, "product_added_at_sec"].to_numpy()
+        + rng.uniform(30.0, 120.0, size=len(packing_indices))
+    )
+    d.loc[packing_indices, "planted_scenario"] = packing_id
+    for scenario_id in (packing_id, f"V6_{profile_id}_S08"):
+        truth_rows.extend(
+            {"deal_id": str(d.at[index, "deal_id"]), "scenario_id": scenario_id}
+            for index in packing_indices
+        )
+    answer_rows.extend([
+        _scenario_key(
+            packing_id, "payment_packing", "store_id", target_store,
+            f"Budget-hugging late additions occur at {target_store}.",
+            effect_multiplier=packing_multiplier,
+        ),
+        _scenario_key(
+            f"V6_{profile_id}_S08", "store_wide_problem", "store_id", target_store,
+            f"Payment packing is spread across advisors at {target_store}.",
+            effect_multiplier=packing_multiplier,
+        ),
+    ])
+
+    menu_id = f"V6_{profile_id}_S05"
+    advisor_id = str(target_advisors[2])
+    advisor_indices = d.index[d["advisor_id"] == advisor_id]
+    n_menu = max(1, int(round(len(advisor_indices) * prevalence())))
+    menu_multiplier = strength()
+    menu_indices = rng.choice(advisor_indices, size=n_menu, replace=False)
+    n_skipped = min(
+        len(menu_indices),
+        max(1, int(round(len(menu_indices) * 0.75 * menu_multiplier))),
+    )
+    skipped_indices = menu_indices[:n_skipped]
+    partial_indices = menu_indices[n_skipped:]
+    d.loc[skipped_indices, "menu_shown_at_sec"] = np.nan
+    d.loc[skipped_indices, "options_presented_count"] = 0
+    if len(partial_indices):
+        partial_options = int(np.clip(round(6 - 3 * menu_multiplier), 1, 5))
+        d.loc[partial_indices, "options_presented_count"] = partial_options
+    _attach_selected(d, menu_indices, rng)
+    d.loc[menu_indices, "planted_scenario"] = menu_id
+    truth_rows.extend(
+        {"deal_id": str(d.at[index, "deal_id"]), "scenario_id": menu_id}
+        for index in menu_indices
+    )
+    answer_rows.append(_scenario_key(
+        menu_id, "skipped_menu", "advisor_id", advisor_id,
+        f"Menus are omitted on a seeded share of deals for {advisor_id}.",
+        effect_multiplier=menu_multiplier,
+    ))
+
+    decoy_id = f"V6_{profile_id}_S11"
+    advisor_id = str(target_advisors[3])
+    decoy_indices = d.index[d["advisor_id"] == advisor_id]
+    d.loc[decoy_indices, "credit_tier"] = rng.choice(
+        ["subprime", "near_prime"], size=len(decoy_indices), p=[0.75, 0.25]
+    )
+    d.loc[decoy_indices, "ltv"] = np.clip(
+        rng.normal(1.08, 0.10, size=len(decoy_indices)), 0.88, 1.32
+    ).round(4)
+    was_attached = d.loc[decoy_indices, "product_attached"].astype(bool).to_numpy()
+    now_attached = rng.random(len(decoy_indices)) < 0.78
+    newly_attached = decoy_indices[now_attached & ~was_attached]
+    newly_detached = decoy_indices[~now_attached & was_attached]
+    _attach_selected(d, newly_attached, rng)
+    if len(newly_attached):
+        d.loc[newly_attached, "final_payment"] += (
+            d.loc[newly_attached, "product_price"].to_numpy()
+            / d.loc[newly_attached, "term_months"].to_numpy()
+        )
+    if len(newly_detached):
+        d.loc[newly_detached, "final_payment"] -= (
+            d.loc[newly_detached, "product_price"].to_numpy()
+            / d.loc[newly_detached, "term_months"].to_numpy()
+        )
+        d.loc[newly_detached, "product_added_at_sec"] = np.nan
+    d.loc[decoy_indices, "product_attached"] = now_attached
+    d.loc[decoy_indices, "planted_scenario"] = decoy_id
+    truth_rows.extend(
+        {"deal_id": str(d.at[index, "deal_id"]), "scenario_id": decoy_id}
+        for index in decoy_indices
+    )
+    answer_rows.append(_scenario_key(
+        decoy_id, "decoy_legitimate_mix", "advisor_id", advisor_id,
+        f"High raw attach is explained by a higher-risk customer mix for {advisor_id}.",
+        should_flag=False,
+    ))
+    return d, answer_rows, truth_rows
+
+
+def generate_deals_v6(seed: int = 42) -> SyntheticBenchmark:
+    """Create the augmented synthetic benchmark and its evaluation-only sidecars."""
+    legacy, legacy_key, legacy_truth = _generate_deals_v5_with_truth(seed=seed)
+    clean_source = legacy.loc[legacy["planted_scenario"] == "clean"].reset_index(drop=True)
+    evaluation_parts = [legacy]
+    reference_parts = []
+    manifest_rows = [
+        {"deal_id": str(deal_id), "profile_id": "legacy_v5", "split": "evaluation"}
+        for deal_id in legacy["deal_id"]
+    ]
+    answer_rows = legacy_key.to_dict("records")
+    truth_rows = legacy_truth.to_dict("records")
+    next_deal = len(legacy) + 1
+    next_store = 5
+    next_advisor = 41
+
+    for profile_index, profile_id in enumerate(V6_PROFILE_CONFIG):
+        profile_seed = seed + (profile_index + 1) * 104729
+        cohort = _sample_profile_cohort(
+            clean_source,
+            profile_id,
+            profile_seed,
+            store_start=next_store,
+            advisor_start=next_advisor,
+            deal_start=next_deal,
+        )
+        next_deal += len(cohort)
+        next_store += 4
+        next_advisor += 40
+        cohort, profile_answer, profile_truth = _apply_v6_scenarios(
+            cohort, profile_id, profile_seed + 1
+        )
+        evaluation_parts.append(cohort)
+        answer_rows.extend(profile_answer)
+        truth_rows.extend(profile_truth)
+        manifest_rows.extend(
+            {"deal_id": str(deal_id), "profile_id": profile_id, "split": "evaluation"}
+            for deal_id in cohort["deal_id"]
+        )
+
+        if profile_id != "heterogeneous_holdout":
+            reference = _sample_profile_cohort(
+                clean_source,
+                profile_id,
+                profile_seed + 2,
+                store_start=next_store,
+                advisor_start=next_advisor,
+                deal_start=next_deal,
+            )
+            reference_parts.append(reference)
+            next_deal += len(reference)
+            next_store += 4
+            next_advisor += 40
+            manifest_rows.extend(
+                {"deal_id": str(deal_id), "profile_id": profile_id, "split": "reference"}
+                for deal_id in reference["deal_id"]
+            )
+
+    return SyntheticBenchmark(
+        evaluation_deals=pd.concat(evaluation_parts, ignore_index=True),
+        answer_key=pd.DataFrame(answer_rows),
+        reference_deals=pd.concat(reference_parts, ignore_index=True),
+        profile_manifest=pd.DataFrame(manifest_rows),
+        scenario_truth=pd.DataFrame(truth_rows, columns=["deal_id", "scenario_id"]),
+    )
+
+
+def write_benchmark_v6(output_dir: Path, seed: int = 42) -> SyntheticBenchmark:
+    """Generate and write the v6 evaluation data and its sidecar artifacts."""
+    benchmark = generate_deals_v6(seed=seed)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    benchmark.evaluation_deals.to_csv(
+        output_dir / "fairdesk_synthetic_deals_v6.csv", index=False
+    )
+    benchmark.answer_key.to_csv(output_dir / "fairdesk_answer_key_v6.csv", index=False)
+    benchmark.reference_deals.to_csv(
+        output_dir / "fairdesk_reference_deals_v6.csv", index=False
+    )
+    benchmark.profile_manifest.to_csv(
+        output_dir / "fairdesk_profile_manifest_v6.csv", index=False
+    )
+    benchmark.scenario_truth.to_csv(
+        output_dir / "fairdesk_scenario_truth_v6.csv", index=False
+    )
+    return benchmark
