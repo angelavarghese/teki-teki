@@ -1,5 +1,6 @@
 // Minimal hash router: #/, #/queue, #/patterns, #/decisions, #/methods, #/case/<flag_id>
 import { useEffect, useState } from "react";
+import type { Role } from "./api";
 
 export type Route =
   | { page: "home" }
@@ -8,6 +9,13 @@ export type Route =
   | { page: "decisions" }
   | { page: "methods" }
   | { page: "case"; flagId: string };
+
+export function routeForRole(route: Route, role: Role, advisorId: string): Route {
+  if (role !== "advisor") return route;
+  if (route.page === "decisions") return { page: "home" };
+  if (route.page === "case" && !route.flagId.split(":").includes(advisorId)) return { page: "home" };
+  return route;
+}
 
 function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");

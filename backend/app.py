@@ -31,6 +31,73 @@ from .llm_client import LLMClient, LLMUnavailable
 from .tools import TOOLS, run_tool
 
 STATE: dict = {}
+ROLES = ("compliance_lead", "store_manager", "advisor")
+
+
+def role_context(request: Request) -> dict:
+    role = request.headers.get("X-Role", "compliance_lead")
+    if role not in ROLES:
+        raise HTTPException(status_code=403, detail="Invalid role")
+    actor = request.headers.get("X-Actor", "Compliance lead").strip() or "Compliance lead"
+    ctx = {
+        "role": role,
+        "actor_name": actor,
+        "store_id": request.headers.get("X-Store-Id", "").strip(),
+        "advisor_id": request.headers.get("X-Advisor-Id", "").strip(),
+    }
+    if request.url.path != "/api/role-options":
+        if role == "store_manager":
+            if not ctx["store_id"]:
+                raise HTTPException(status_code=403, detail="Store manager requires an assigned store")
+            if STATE.get("data") and ctx["store_id"] not in set(STATE["data"].deals["store_id"]):
+                raise HTTPException(status_code=403, detail="Unknown assigned store")
+        if role == "advisor":
+            if not ctx["advisor_id"]:
+                raise HTTPException(status_code=403, detail="Advisor requires an assigned advisor")
+            if STATE.get("data") and ctx["advisor_id"] not in set(STATE["data"].deals["advisor_id"]):
+                raise HTTPException(status_code=403, detail="Unknown assigned advisor")
+    return ctx
+
+
+def _scoped_data(ctx: dict) -> Q.WideAngleData:
+    data = _data()
+    deals = data.deals
+    if ctx["role"] == "store_manager":
+        deals = deals[deals["store_id"] == ctx["store_id"]]
+    elif ctx["role"] == "advisor":
+        deals = deals[deals["advisor_id"] == ctx["advisor_id"]]
+    flags = Q.apply_flag_scope(data, data.flags, ctx)
+    return Q.WideAngleData(deals=deals, flags=flags)
+
+
+def _scoped_flag(flag_id: str, ctx: dict) -> dict:
+    try:
+        flag = _data().flags.loc[_data().flags["flag_id"] == flag_id].iloc[0].to_dict()
+    except IndexError:
+        raise HTTPException(status_code=404, detail=f"Unknown flag '{flag_id}'.") from None
+    try:
+        allowed = not Q.apply_flag_scope(_data(), _data().flags[
+            _data().flags["flag_id"] == flag_id], ctx).empty
+    except QueryError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from None
+    if not allowed:
+        raise HTTPException(status_code=403, detail="Case outside assigned scope")
+    return flag
+
+
+def _scope_decisions(decisions: list[dict], ctx: dict) -> list[dict]:
+    out = []
+    for decision in decisions:
+        try:
+            flag = _scoped_flag(decision["flag_id"], ctx)
+        except HTTPException as e:
+            if e.status_code == 403:
+                continue
+            raise
+        if ctx["role"] == "advisor" and decision["decision"] not in ("coach", "monitor"):
+            continue
+        out.append(decision)
+    return out
 
 
 def _paths() -> tuple[Path, str]:
@@ -72,83 +139,113 @@ def _call(fn, *args, **kwargs):
 
 # ----------------------------------------------------------------------------- read endpoints
 @app.get("/api/health")
-def health():
-    d = _data()
+def health(request: Request):
+    ctx = role_context(request)
+    d = _scoped_data(ctx)
     return {"status": "ok", "deals": len(d.deals), "flags": len(d.flags),
             "advisors": int(d.deals["advisor_id"].nunique()),
             "stores": int(d.deals["store_id"].nunique())}
 
 
+@app.get("/api/role-options")
+def role_options(request: Request):
+    role_context(request)
+    d = _data().deals
+    return {
+        "stores": sorted(d["store_id"].dropna().unique().tolist(),
+                         key=lambda value: int(value.rsplit("_", 1)[-1])),
+        "advisors": sorted(d["advisor_id"].dropna().unique().tolist(),
+                           key=lambda value: int(value.rsplit("_", 1)[-1])),
+        "advisor_store": d.drop_duplicates("advisor_id").set_index("advisor_id")["store_id"].to_dict(),
+    }
+
+
 @app.get("/api/flags")
 def flags(request: Request, risk_category: str | None = None, store_id: str | None = None,
-          entity_id: str | None = None, limit: int = Query(50, ge=1, le=50)):
+          entity_id: str | None = None, status: Literal["open", "reviewed"] | None = None,
+          limit: int = Query(50, ge=1, le=50)):
     ctx = role_context(request)
     if ctx["role"] == "store_manager":
+        if store_id and store_id != ctx["store_id"]:
+            raise HTTPException(status_code=403, detail="Store outside assigned scope")
         store_id = ctx["store_id"]
     elif ctx["role"] == "advisor":
+        if entity_id and entity_id != ctx["advisor_id"]:
+            raise HTTPException(status_code=403, detail="Advisor outside assigned scope")
         entity_id = ctx["advisor_id"]
-    return Q.list_flags(_data(), risk_category, store_id, entity_id, limit, ctx)
+    reviewed_ids = {d["flag_id"] for d in STATE["log"].list()}
+    return Q.list_flags(_data(), risk_category, store_id, entity_id, limit, ctx, status, reviewed_ids)
 
 
 @app.get("/api/flags/{flag_id}")
-def case(flag_id: str):
-    result = _call(Q.get_case, _data(), flag_id)
-    result["decisions"] = STATE["log"].list(flag_id)
+def case(flag_id: str, request: Request):
+    ctx = role_context(request)
+    _scoped_flag(flag_id, ctx)
+    result = _call(Q.get_case, _scoped_data(ctx), flag_id)
+    result["decisions"] = _scope_decisions(STATE["log"].list(flag_id), ctx)
     return result
 
 
 @app.get("/api/flags/{flag_id}/deals")
-def flag_deals(flag_id: str, limit: int = Query(10, ge=1, le=10)):
-    return _call(Q.get_deals, _data(), flag_id, limit)
+def flag_deals(flag_id: str, request: Request, limit: int = Query(10, ge=1, le=10)):
+    ctx = role_context(request)
+    _scoped_flag(flag_id, ctx)
+    return _call(Q.get_deals, _scoped_data(ctx), flag_id, limit)
 
 
 @app.get("/api/entities")
-def entities():
-    return Q.list_entities(_data())
+def entities(request: Request):
+    return Q.list_entities(_scoped_data(role_context(request)))
 
 
 @app.get("/api/entities/{entity_id}/compare")
-def compare(entity_id: str, metric: str):
-    return _call(Q.compare_to_peers, _data(), entity_id, metric)
+def compare(entity_id: str, metric: str, request: Request):
+    return _call(Q.compare_to_peers, _scoped_data(role_context(request)), entity_id, metric)
 
 
 @app.get("/api/entities/{entity_id}/trend")
-def trend(entity_id: str, metric: str):
-    return _call(Q.get_trend, _data(), entity_id, metric)
+def trend(entity_id: str, metric: str, request: Request):
+    return _call(Q.get_trend, _scoped_data(role_context(request)), entity_id, metric)
 
 
 @app.get("/api/entities/{entity_id}/breakdown")
-def entity_breakdown(entity_id: str, metric: str, by: str, product: str | None = None):
-    return _call(Q.breakdown, _data(), entity_id, metric, by, product)
+def entity_breakdown(entity_id: str, metric: str, by: str, request: Request, product: str | None = None):
+    return _call(Q.breakdown, _scoped_data(role_context(request)), entity_id, metric, by, product)
 
 
 @app.get("/api/heatmap")
-def heatmap(metric: str = "rate_residual"):
-    return _call(Q.heatmap, _data(), metric)
+def heatmap(request: Request, metric: str = "rate_residual"):
+    ctx = role_context(request)
+    return _call(Q.heatmap, _scoped_data(ctx), metric)
 
 
 @app.get("/api/metrics")
-def metrics():
+def metrics(request: Request):
+    role_context(request)
     return Q.list_metrics()
 
 
 @app.get("/api/methods/{risk_category}")
-def method(risk_category: str):
+def method(risk_category: str, request: Request):
+    role_context(request)
     return _call(Q.explain_method, risk_category)
 
 
 @app.post("/api/flags/{flag_id}/brief")
-def flag_brief(flag_id: str):
-    """A short written brief for compliance (LLM over the computed evidence; template fallback)."""
-    return _call(case_brief, _data(), STATE["llm"], STATE.get("cache"), flag_id)
+def flag_brief(flag_id: str, request: Request):
+    ctx = role_context(request)
+    _scoped_flag(flag_id, ctx)
+    return _call(case_brief, _scoped_data(ctx), STATE["llm"], STATE.get("cache"), flag_id, ctx)
 
 
 @app.get("/api/digest")
-def get_digest(intro: bool = False):
+def get_digest(request: Request, intro: bool = False):
     """What needs attention in the latest period. intro=true adds an AI-written opening."""
-    dig = digest(_data(), STATE["log"].list())
+    ctx = role_context(request)
+    scoped = _scoped_data(ctx)
+    dig = digest(scoped, _scope_decisions(STATE["log"].list(), ctx))
     if intro:
-        dig["intro"] = digest_intro(dig, STATE["llm"], STATE.get("cache"))
+        dig["intro"] = digest_intro(dig, STATE["llm"], STATE.get("cache"), ctx)
     return dig
 
 
@@ -162,21 +259,32 @@ class DecisionIn(BaseModel):
 
 
 @app.post("/api/decisions", status_code=201)
-def add_decision(body: DecisionIn):
-    _call(Q.get_deals, _data(), body.flag_id, 1)  # 404 if the flag doesn't exist
-    return STATE["log"].add(body.flag_id, body.decision, body.note, body.reviewer, body.source)
+def add_decision(body: DecisionIn, request: Request):
+    ctx = role_context(request)
+    flag = _scoped_flag(body.flag_id, ctx)
+    if ctx["role"] == "advisor":
+        raise HTTPException(status_code=403, detail="Advisors cannot submit decisions")
+    if ctx["role"] == "store_manager" and body.decision not in ("coach", "monitor"):
+        raise HTTPException(status_code=403, detail="Store managers may only coach or monitor")
+    return STATE["log"].add(body.flag_id, body.decision, body.note, ctx["actor_name"], body.source,
+                            ctx["role"], ctx["actor_name"])
 
 
 @app.get("/api/decisions")
-def list_decisions(flag_id: str | None = None):
-    return {"decisions": STATE["log"].list(flag_id)}
+def list_decisions(request: Request, flag_id: str | None = None):
+    ctx = role_context(request)
+    decisions = STATE["log"].list(flag_id)
+    if flag_id:
+        _scoped_flag(flag_id, ctx)
+    return {"decisions": _scope_decisions(decisions, ctx)}
 
 
 # ----------------------------------------------------------------------------- chatbot tools
 # Exposed for development: lets the frontend and tests call the exact functions the LLM will
 # call.
 @app.get("/api/tools")
-def tools_schema():
+def tools_schema(request: Request):
+    role_context(request)
     return {"tools": TOOLS}
 
 
@@ -186,8 +294,8 @@ class ToolCallIn(BaseModel):
 
 
 @app.post("/api/tools/run")
-def tools_run(body: ToolCallIn):
-    return run_tool(_data(), body.name, body.arguments)
+def tools_run(body: ToolCallIn, request: Request):
+    return run_tool(_data(), body.name, body.arguments, role_context(request))
 
 
 # ----------------------------------------------------------------------------- chat
@@ -202,20 +310,23 @@ class ChatIn(BaseModel):
 
 
 @app.get("/api/chat/status")
-def chat_status():
+def chat_status(request: Request):
+    role_context(request)
     cache = STATE.get("cache")
     return {**STATE["llm"].status(),
             "cache": {"enabled": bool(cache and cache.enabled), "entries": len(cache) if cache else 0}}
 
 
 @app.post("/api/chat")
-def chat(body: ChatIn):
+def chat(body: ChatIn, request: Request):
     """Server-sent events: one `data: {json}` line per event (see backend/chat.py)."""
+    ctx = role_context(request)
     msgs = [m.model_dump() for m in body.messages]
 
     def stream():
-        run = lambda: run_chat(_data(), STATE["llm"], msgs, body.channel)  # noqa: E731
-        for event in cached_chat(STATE.get("cache"), run, msgs, body.channel):
+        run = lambda: run_chat(_data(), STATE["llm"], msgs, body.channel, ctx)  # noqa: E731
+        cache_channel = f"{body.channel}:{ctx['role']}:{ctx['store_id']}:{ctx['advisor_id']}"
+        for event in cached_chat(STATE.get("cache"), run, msgs, cache_channel):
             yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream",
@@ -228,6 +339,7 @@ MAX_AUDIO_BYTES = 8 * 1024 * 1024  # ~4 minutes of browser audio; questions are 
 @app.post("/api/transcribe")
 async def transcribe(request: Request):
     """Raw audio body (audio/webm, audio/ogg, audio/mp4, audio/wav) -> {"text"} via Groq Whisper."""
+    role_context(request)
     audio = await request.body()
     if not audio:
         raise HTTPException(400, "Empty recording.")
@@ -243,35 +355,3 @@ async def transcribe(request: Request):
     return {"text": text}
 
 
-ROLES = ("compliance_lead", "store_manager", "advisor")
-
-
-def role_context(request: Request) -> dict:
-    role = request.headers.get("X-Role", "compliance_lead")
-    if role not in ROLES:
-        raise HTTPException(status_code=403, detail="Invalid role")
-    return {
-        "role": role,
-        "actor_name": request.headers.get("X-Actor", "Compliance lead").strip() or "Compliance lead",
-        "store_id": request.headers.get("X-Store-Id", "").strip(),
-        "advisor_id": request.headers.get("X-Advisor-Id", "").strip(),
-    }
-
-
-def enforce_scope(ctx: dict, flag: dict | None = None, decision: dict | None = None):
-    if ctx["role"] == "store_manager":
-        store_id = ctx["store_id"]
-        if not store_id:
-            raise HTTPException(status_code=403, detail="Store manager requires an assigned store")
-        if flag and flag.get("store_id") not in (store_id, None):
-            raise HTTPException(status_code=403, detail="Case outside assigned store")
-        if decision and decision.get("store_id") not in (store_id, None):
-            raise HTTPException(status_code=403, detail="Decision outside assigned store")
-    elif ctx["role"] == "advisor":
-        advisor_id = ctx["advisor_id"]
-        if not advisor_id:
-            raise HTTPException(status_code=403, detail="Advisor requires an assigned advisor")
-        if flag and flag.get("entity_id") not in (advisor_id, None):
-            raise HTTPException(status_code=403, detail="Case outside assigned advisor")
-        if decision and decision.get("advisor_id") not in (advisor_id, None):
-            raise HTTPException(status_code=403, detail="Decision outside assigned advisor")

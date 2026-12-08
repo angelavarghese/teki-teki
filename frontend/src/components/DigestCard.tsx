@@ -6,16 +6,23 @@ import { DECISION_LABEL, catLabel, entityLabel, fmt } from "../labels";
 import { caseHref } from "../router";
 import { IconSpark } from "./Icons";
 import { Grounding, Markdown } from "./Written";
+import { useRole } from "../role";
 
 export function DigestCard() {
+  const { role, store_id, advisor_id } = useRole();
   const [d, setD] = useState<Digest | null>(null);
   const [intro, setIntro] = useState<WrittenText | null | undefined>(undefined); // undefined = loading
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    api.digest().then(setD).catch((e) => setErr(String(e.message ?? e)));
-    api.digest(true).then((x) => setIntro(x.intro ?? null)).catch(() => setIntro(null));
-  }, []);
+    let active = true;
+    setD(null);
+    setIntro(undefined);
+    setErr(null);
+    api.digest().then((value) => active && setD(value)).catch((e) => active && setErr(String(e.message ?? e)));
+    api.digest(true).then((x) => active && setIntro(x.intro ?? null)).catch(() => active && setIntro(null));
+    return () => { active = false; };
+  }, [role, store_id, advisor_id]);
   if (err) return null;
   if (!d) return <div className="card section"><p className="muted" style={{ margin: 0 }}>Loading digest…</p></div>;
 
@@ -23,12 +30,12 @@ export function DigestCard() {
   return (
     <div className="card section">
       <div className="card-head">
-        <h2>Digest: {d.period}</h2>
+        <h2>{role === "advisor" ? "My digest" : role === "store_manager" ? "Store digest" : "Compliance digest"}: {d.period}</h2>
         <span className="muted" style={{ fontSize: 12 }}>{d.deals_in_period.toLocaleString()} deals this period · {d.open_flags} open, {d.reviewed_flags} reviewed</span>
       </div>
       {intro === undefined && <div className="thinking"><span className="dot" />Writing the summary…</div>}
       {intro && <div className="msg-bot" style={{ marginBottom: 14 }}>
-        <div className="row" style={{ gap: 6, marginBottom: 6, color: "var(--accent)" }}><IconSpark size={14} /><b style={{ fontSize: 12, letterSpacing: ".04em" }}>AI SUMMARY</b></div>
+        <div className="row" style={{ gap: 6, marginBottom: 6, color: "var(--accent)" }}><IconSpark size={14} /><b style={{ fontSize: 12, letterSpacing: ".04em" }}>{role === "advisor" ? "PERSONAL SUMMARY" : role === "store_manager" ? "STORE SUMMARY" : "COMPLIANCE SUMMARY"}</b></div>
         <Markdown text={intro.text} />
         <div className="msg-meta"><Grounding g={intro.grounding} /><span className="model">{intro.cached ? "⚡ " : ""}{intro.model}</span></div>
       </div>}

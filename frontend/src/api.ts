@@ -9,6 +9,10 @@ export interface RoleContext {
 }
 
 const ROLE_STORAGE_KEY = "wideangle.role";
+export function saveRoleContext(context: RoleContext) {
+  if (typeof localStorage !== "undefined") localStorage.setItem(ROLE_STORAGE_KEY, JSON.stringify(context));
+}
+
 export function getRoleContext(): RoleContext {
   try {
     const saved = JSON.parse(localStorage.getItem(ROLE_STORAGE_KEY) || "{}");
@@ -25,13 +29,12 @@ export function getRoleContext(): RoleContext {
   }
 }
 
-export function roleHeaders(extra?: HeadersInit): Headers {
-  const ctx = getRoleContext();
+export function roleHeaders(extra?: HeadersInit, context: RoleContext = getRoleContext()): Headers {
   const headers = new Headers(extra);
-  headers.set("X-Role", ctx.role);
-  headers.set("X-Actor", ctx.actor_name);
-  if (ctx.store_id) headers.set("X-Store-Id", ctx.store_id);
-  if (ctx.advisor_id) headers.set("X-Advisor-Id", ctx.advisor_id);
+  headers.set("X-Role", context.role);
+  headers.set("X-Actor", context.actor_name);
+  headers.set("X-Store-Id", context.store_id);
+  headers.set("X-Advisor-Id", context.advisor_id);
   return headers;
 }
 
@@ -110,6 +113,8 @@ export interface Decision {
   decision: DecisionKind;
   note: string;
   reviewer: string;
+  role: Role;
+  actor_name: string;
   source: string;
   created_at: string;
 }
@@ -117,6 +122,7 @@ export type DecisionKind = "escalate" | "coach" | "monitor" | "dismiss";
 
 export interface Case {
   flag: FullFlag;
+  advisor_store_id?: string;
   peer_comparison: PeerComparison;
   trend: Trend;
   breakdown: Breakdown;
@@ -143,6 +149,12 @@ export interface Health {
   stores: number;
 }
 
+export interface RoleOptions {
+  stores: string[];
+  advisors: string[];
+  advisor_store: Record<string, string>;
+}
+
 async function get<T>(path: string, params?: Record<string, string | number | undefined>) {
   const q = params
     ? "?" +
@@ -162,22 +174,24 @@ async function get<T>(path: string, params?: Record<string, string | number | un
 
 export const api = {
   health: () => get<Health>("/health"),
-  flags: (p: { risk_category?: string; store_id?: string; entity_id?: string; limit?: number } = {}) =>
+  roleOptions: () => get<RoleOptions>("/role-options"),
+  flags: (p: { risk_category?: string; store_id?: string; entity_id?: string; status?: "open" | "reviewed"; limit?: number } = {}) =>
     get<{ total_flags: number; matching: number; flags: Flag[] }>("/flags", p),
   case: (id: string) => get<Case>(`/flags/${encodeURIComponent(id)}`),
   heatmap: (metric: string) => get<Heatmap>("/heatmap", { metric }),
   decisions: () => get<{ decisions: Decision[] }>("/decisions"),
-  addDecision: async (body: { flag_id: string; decision: DecisionKind; note: string; source?: "ui" | "chat" }) => {
+  method: (category: string) => get<{ risk_category: string; method: string }>(`/methods/${category}`),
+  addDecision: async (body: { flag_id: string; decision: DecisionKind; note: string; source?: "ui" | "chat" }, context: RoleContext = getRoleContext()) => {
     const res = await fetch("/api/decisions", {
       method: "POST",
-      headers: roleHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ reviewer: "Compliance lead", source: "ui", ...body }),
+      headers: roleHeaders({ "Content-Type": "application/json" }, context),
+      body: JSON.stringify({ reviewer: context.actor_name, source: "ui", ...body }),
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Save failed");
     return (await res.json()) as Decision;
   },
-  brief: async (flagId: string) => {
-    const res = await fetch(`/api/flags/${encodeURIComponent(flagId)}/brief`, { method: "POST", headers: roleHeaders() });
+  brief: async (flagId: string, context: RoleContext = getRoleContext()) => {
+    const res = await fetch(`/api/flags/${encodeURIComponent(flagId)}/brief`, { method: "POST", headers: roleHeaders(undefined, context) });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Couldn't write the brief");
     return (await res.json()) as WrittenText & { flag_id: string };
   },

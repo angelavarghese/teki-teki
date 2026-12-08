@@ -3,10 +3,11 @@
 // (numbers in the answer checked against the tool results). If no AI provider is configured,
 // the suggested questions still work in preview mode by calling the tools directly.
 import { useEffect, useRef, useState } from "react";
-import { api, chatStatus, chatStream, type ChatEvent, type PendingDecision } from "../api";
+import { api, chatStatus, chatStream, type ChatEvent, type PendingDecision, type Role } from "../api";
 import { DECISION_LABEL, catLabel, entityLabel, fmt } from "../labels";
 import { IconClose, IconMic, IconSpark, IconSpeaker } from "./Icons";
 import { Grounding, Markdown } from "./Written";
+import { useRole } from "../role";
 
 type Res = Record<string, unknown>;
 interface ToolStep { id: string; name: string; args: Res; result?: Res }
@@ -25,26 +26,42 @@ interface Turn {
   voice?: boolean;           // asked by voice: answer is short and read aloud
 }
 
-const GENERAL = [
+const GENERAL: Record<Role, string[]> = {
+  compliance_lead: [
   "What needs my attention first?",
   "Is advisor 22 a problem? Their attach rate is the highest.",
   "Anything wrong in store 3?",
   "How do you detect payment packing?",
   "Anything changing in store 1?",
-  "Who has the highest rate markup?",
-];
+  "Show example deals for the highest-priority case.",
+  ],
+  store_manager: [
+    "Summarize patterns in my assigned store.",
+    "Which advisors in my store need coaching?",
+    "Show store-level packing patterns.",
+    "How should I coach the team on this pattern?",
+  ],
+  advisor: [
+    "What patterns are flagged for me?",
+    "Which of my deals should I review with my manager?",
+    "How can I remediate the pattern in my deals?",
+    "What does my coaching status show?",
+  ],
+};
 const CASE = ["Why was this flagged?", "Show me example deals", "How is this detected?"];
 
 // Preview-mode fallback (no AI key): the tool each suggestion maps to.
-function previewTool(q: string, ctx?: { flagId: string; category: string }): [string, Res] {
+function previewTool(q: string, role: Role, ctx?: { flagId: string; category: string }): [string, Res] {
   if (ctx && q === CASE[0]) return ["get_case", { flag_id: ctx.flagId }];
   if (ctx && q === CASE[1]) return ["get_deals", { flag_id: ctx.flagId, limit: 5 }];
   if (ctx && q === CASE[2]) return ["explain_method", { risk_category: ctx.category }];
-  if (q === GENERAL[1]) return ["compare_to_peers", { entity_id: "adv_22", metric: "attach_oe" }];
-  if (q === GENERAL[2]) return ["list_flags", { store_id: "store_3", limit: 5 }];
-  if (q === GENERAL[3]) return ["explain_method", { risk_category: "payment_packing" }];
-  if (q === GENERAL[4]) return ["list_flags", { store_id: "store_1", limit: 5 }];
-  if (q === GENERAL[5]) return ["rank_entities", { metric: "rate_markup", limit: 5 }];
+  if (role === "compliance_lead" && q === GENERAL.compliance_lead[1]) return ["compare_to_peers", { entity_id: "adv_22", metric: "attach_oe" }];
+  if (role === "compliance_lead" && q === GENERAL.compliance_lead[2]) return ["list_flags", { store_id: "store_3", limit: 5 }];
+  if (role === "compliance_lead" && q === GENERAL.compliance_lead[3]) return ["explain_method", { risk_category: "payment_packing" }];
+  if (role === "compliance_lead" && q === GENERAL.compliance_lead[4]) return ["list_flags", { store_id: "store_1", limit: 5 }];
+  if (role === "compliance_lead" && q === GENERAL.compliance_lead[5]) return ["list_flags", { limit: 1 }];
+  if (role === "store_manager" && q === GENERAL.store_manager[1]) return ["rank_entities", { metric: "rate_residual", limit: 5 }];
+  if (q.toLowerCase().includes("packing")) return ["list_flags", { risk_category: "payment_packing", limit: 5 }];
   return ["list_flags", { limit: 3 }];
 }
 
@@ -157,6 +174,8 @@ function Evidence({ steps }: { steps: ToolStep[] }) {
 export function AskDrawer({ onClose, context }: {
   onClose: () => void; context?: { flagId: string; category: string };
 }) {
+  const roleContext = useRole();
+  const role = roleContext.role;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState("");
@@ -166,7 +185,7 @@ export function AskDrawer({ onClose, context }: {
   const [speaking, setSpeaking] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const suggestions = context ? [...CASE, GENERAL[0]] : GENERAL;
+  const suggestions = context ? [...CASE, GENERAL[role][0]] : GENERAL[role];
 
   useEffect(() => {
     chatStatus().then((s) => setMode(s.configured ? "chat" : "preview")).catch(() => setMode("preview"));
@@ -209,7 +228,7 @@ export function AskDrawer({ onClose, context }: {
         abort.current = new AbortController();
         await chatStream([...history, { role: "user", content: sent }], onEvent, abort.current.signal, voice ? "voice" : "text");
       } else {
-        const [tool, args] = previewTool(q, context);
+        const [tool, args] = previewTool(q, role, context);
         onEvent({ type: "tool_call", id: "p", name: tool, arguments: args });
         const result = await api.runTool(tool, args).catch((err) => ({ error: String(err) }));
         onEvent({ type: "tool_result", id: "p", name: tool, result });

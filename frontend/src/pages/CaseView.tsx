@@ -7,23 +7,12 @@ import { IconSpark } from "../components/Icons";
 import { CategoryPill, SeverityPill, StatusPill } from "../components/Pills";
 import { DECISION_HELP, DECISION_LABEL, catLabel, entityLabel, fmt, fmtQ, prose } from "../labels";
 import { useAsync } from "../useAsync";
-
-const DEAL_COLS: [string, string, (v: unknown) => string][] = [
-  ["deal_id", "Deal", (v) => String(v)],
-  ["month", "Month", (v) => `M${v}`],
-  ["segment", "Seg", (v) => String(v)],
-  ["credit_tier", "Credit tier", (v) => String(v).replace("_", " ")],
-  ["customer_age", "Age", (v) => String(v)],
-  ["primary_product", "Product", (v) => String(v)],
-  ["product_price", "Price", (v) => fmt(v as number, "$")],
-  ["price_residual", "vs expected", (v) => fmt(v as number, "$", true)],
-  ["ltv", "LTV", (v) => (v as number).toFixed(2)],
-  ["rate_residual", "Rate vs exp.", (v) => fmt(v as number, "pts", true)],
-  ["cancelled_within_90_days", "Cancelled", (v) => (v ? "yes" : "no")],
-];
+import { useRole } from "../role";
 
 export function CaseView({ flagId, onAskAbout }: { flagId: string; onAskAbout: (flagId: string, category: string) => void }) {
-  const c = useAsync(() => api.case(flagId), [flagId]);
+  const roleContext = useRole();
+  const { role, store_id, advisor_id } = roleContext;
+  const c = useAsync(() => api.case(flagId), [flagId, role, store_id, advisor_id]);
   const [choice, setChoice] = useState<DecisionKind | null>(null);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
@@ -31,14 +20,14 @@ export function CaseView({ flagId, onAskAbout }: { flagId: string; onAskAbout: (
 
   if (c.error) return <p className="error">{c.error}</p>;
   if (!c.data) return <p className="muted">Loading…</p>;
-  const { flag: f, peer_comparison: p, trend, breakdown, example_deals, method, decisions } = c.data;
+  const { flag: f, peer_comparison: p, trend, breakdown, method, decisions, advisor_store_id } = c.data;
   const unit = p.unit;
 
   async function save() {
     if (!choice) return;
     setSaving(true); setSaveErr(null);
     try {
-      await api.addDecision({ flag_id: flagId, decision: choice, note });
+      await api.addDecision({ flag_id: flagId, decision: choice, note }, roleContext);
       setChoice(null); setNote(""); c.reload();
     } catch (e) { setSaveErr(String((e as Error).message)); }
     setSaving(false);
@@ -55,6 +44,7 @@ export function CaseView({ flagId, onAskAbout }: { flagId: string; onAskAbout: (
           </div>
           <h1>{catLabel(f.risk_category)}: {entityLabel(f.entity_id)}
             {f.segment && <span className="muted" style={{ fontWeight: 400 }}> · segment {f.segment}, {f.product}</span>}</h1>
+          {f.scope !== "store" && <div className="muted">{entityLabel(f.entity_id)} · {entityLabel(advisor_store_id ?? f.store_id)}</div>}
           <p className="sub" style={{ fontSize: 15 }}>{prose(f.summary)}</p>
         </div>
         <button className="btn" onClick={() => onAskAbout(f.flag_id, f.risk_category)}><IconSpark size={16} /> Ask about this case</button>
@@ -76,7 +66,8 @@ export function CaseView({ flagId, onAskAbout }: { flagId: string; onAskAbout: (
             <div className="foot">{p.metric_label}</div></div>
           <div className="card tile"><div className="label">Deals since then</div>
             <div className="value tabnum">{f.n.toLocaleString()}</div>
-            <div className="foot">peer median (all months): {fmt(p.peer_median, unit, unit !== "share" && unit !== "ratio")}</div></div>
+            {role !== "advisor" && <div className="foot">peer median (all months): {fmt(p.peer_median, unit, unit !== "share" && unit !== "ratio")}</div>}
+            {role === "advisor" && <div className="foot">average since the detected change</div>}</div>
           <div className="card tile"><div className="label">Started</div>
             <div className="value tabnum">Month {f.onset_month}</div>
             <div className="foot">detected by CUSUM drift watch</div></div>
@@ -86,9 +77,9 @@ export function CaseView({ flagId, onAskAbout }: { flagId: string; onAskAbout: (
           <div className="card tile"><div className="label">{entityLabel(p.entity_id)}</div>
             <div className="value tabnum">{fmt(p.value, unit, unit !== "share" && unit !== "ratio")}</div>
             <div className="foot">{p.metric_label}</div></div>
-          <div className="card tile"><div className="label">Peer median ({p.peer_count} {p.entity_type === "advisor" ? "advisors" : "stores"})</div>
+          {role !== "advisor" && <div className="card tile"><div className="label">Peer median ({p.peer_count} {p.entity_type === "advisor" ? "advisors" : "stores"})</div>
             <div className="value tabnum">{fmt(p.peer_median, unit, unit !== "share" && unit !== "ratio")}</div>
-            <div className="foot">middle half: {fmt(p.peer_p25, unit)} to {fmt(p.peer_p75, unit)}</div></div>
+            <div className="foot">middle half: {fmt(p.peer_p25, unit)} to {fmt(p.peer_p75, unit)}</div></div>}
           <div className="card tile"><div className="label">Deals behind this</div>
             <div className="value tabnum">{f.n.toLocaleString()}</div>
             <div className="foot">{p.percentile != null ? `${Math.round(p.percentile)}th percentile among peers` : ""}</div></div>
@@ -104,21 +95,20 @@ export function CaseView({ flagId, onAskAbout }: { flagId: string; onAskAbout: (
             <TrendChart trend={trend} /></div>
           <div className="card"><div className="card-head"><h2>Where it shows up</h2><span className="muted" style={{ fontSize: 12 }}>by {breakdown.by.replace("_id", "").replace("_", " ")}</span></div>
             <BreakdownChart breakdown={breakdown} /></div>
-          <div className="card"><div className="card-head"><h2>Example deals</h2><span className="muted" style={{ fontSize: 12 }}>{example_deals.length} of the deals behind this pattern</span></div>
-            <div className="table-scroll"><table className="table">
-              <thead><tr>{DEAL_COLS.map(([k, l]) => <th key={k}>{l}</th>)}</tr></thead>
-              <tbody>{example_deals.map((d) => (
-                <tr key={String(d.deal_id)}>{DEAL_COLS.map(([k, , f2]) => <td key={k} className="tabnum">{d[k] == null ? "n/a" : f2(d[k])}</td>)}</tr>
-              ))}</tbody>
-            </table></div></div>
         </div>
 
         <div className="stack">
           <div className="card">
             <h2 style={{ marginBottom: 4 }}>Your decision</h2>
             <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>A person decides. Nothing is automated against an advisor. Every decision is logged.</p>
+            {role === "advisor" ? (
+              <div className="banner">
+                <span>Read-only remediation status. Review the flagged examples with your manager and follow the relevant coaching guidance.</span>
+              </div>
+            ) : <>
             <div className="decision-btns">
-              {(Object.keys(DECISION_LABEL) as DecisionKind[]).map((k) => (
+              {(role === "store_manager" ? ["coach", "monitor"] : Object.keys(DECISION_LABEL))
+                .map((k) => k as DecisionKind).map((k) => (
                 <button key={k} className={`btn${choice === k ? " selected" : ""}`} onClick={() => setChoice(k)} title={DECISION_HELP[k]}>
                   {{ escalate: "Escalate", coach: "Coach", monitor: "Monitor", dismiss: "Dismiss" }[k]}
                 </button>
@@ -132,14 +122,15 @@ export function CaseView({ flagId, onAskAbout }: { flagId: string; onAskAbout: (
               </button>
               {saveErr && <span className="error">{saveErr}</span>}
             </div>)}
+            </>}
             {decisions.length > 0 && (<div style={{ marginTop: 16 }}>
               <h3 style={{ marginBottom: 8 }}>History</h3>
               <ul className="history">{decisions.map((d) => (
-                <li key={d.id}><b style={{ color: "var(--text-primary)" }}>{DECISION_LABEL[d.decision]}</b> by {d.reviewer} · {new Date(d.created_at).toLocaleString()}{d.note && <div>“{d.note}”</div>}</li>
+                <li key={d.id}><b style={{ color: "var(--text-primary)" }}>{DECISION_LABEL[d.decision]}</b> by {d.actor_name || d.reviewer} ({d.role.replaceAll("_", " ")}) · {new Date(d.created_at).toLocaleString()}{d.note && <div>“{d.note}”</div>}</li>
               ))}</ul>
             </div>)}
           </div>
-          <CaseBrief flagId={flagId} />
+          <CaseBrief flagId={flagId} context={roleContext} />
           <div className="card">
             <h2 style={{ marginBottom: 8 }}>How this was detected</h2>
             <p className="muted" style={{ margin: 0, lineHeight: 1.6, fontSize: 13 }}>{method}</p>

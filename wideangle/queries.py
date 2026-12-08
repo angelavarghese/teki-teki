@@ -274,8 +274,7 @@ def apply_flag_scope(data: WideAngleData, flags: pd.DataFrame, ctx: dict) -> pd.
         assigned = ctx.get("store_id")
         if not assigned:
             raise QueryError("Store manager requires an assigned store.")
-        allowed = {"store_wide_packing", "payment_packing", "segment_price_gap", "store_drift"}
-        flags = flags[(flags["store_id"] == assigned) & (flags["risk_category"].isin(allowed))]
+        flags = flags[flags["store_id"] == assigned]
     elif role == "advisor":
         assigned = ctx.get("advisor_id")
         if not assigned:
@@ -286,7 +285,8 @@ def apply_flag_scope(data: WideAngleData, flags: pd.DataFrame, ctx: dict) -> pd.
 
 def list_flags(data: WideAngleData, risk_category: str | None = None,
                store_id: str | None = None, entity_id: str | None = None,
-               limit: int = 10, ctx: dict | None = None) -> dict:
+               limit: int = 10, ctx: dict | None = None, status: str | None = None,
+               reviewed_ids: set[str] | None = None) -> dict:
     """Ranked flags (most severe first), optionally filtered."""
     scoped = apply_flag_scope(data, data.flags, ctx or scope_context())
     f = scoped
@@ -296,6 +296,12 @@ def list_flags(data: WideAngleData, risk_category: str | None = None,
         f = f[f["store_id"] == store_id]
     if entity_id:
         f = f[f["entity_id"] == entity_id]
+    if status:
+        if status not in ("open", "reviewed"):
+            raise QueryError("status must be 'open' or 'reviewed'.")
+        reviewed = reviewed_ids or set()
+        is_reviewed = f["flag_id"].isin(reviewed)
+        f = f[~is_reviewed] if status == "open" else f[is_reviewed]
     matching = len(f)
     limit = max(1, min(int(limit), 50))
     f = f.sort_values("severity_rank")[_FLAG_BRIEF].head(limit).copy()
@@ -414,14 +420,19 @@ def get_case(data: WideAngleData, flag_id: str) -> dict:
     by = view["by"]
     if by == "advisor_id" and _entity_kind(data, entity) != "store":
         by = "month"
-    return clean({
+    result = {
         "flag": {k: f[k] for k in data.flags.columns},
         "peer_comparison": compare_to_peers(data, entity, metric),
         "trend": get_trend(data, entity, metric),
         "breakdown": breakdown(data, entity, metric, by, product=product),
         "example_deals": get_deals(data, flag_id)["deals"],
         "method": METHODS.get(f["risk_category"]),
-    })
+    }
+    if f.get("scope") != "store" and entity in set(data.deals["advisor_id"]):
+        result["advisor_store_id"] = data.deals.loc[
+            data.deals["advisor_id"] == entity, "store_id"
+        ].iat[0]
+    return clean(result)
 
 
 def heatmap(data: WideAngleData, metric: str = "rate_residual") -> dict:

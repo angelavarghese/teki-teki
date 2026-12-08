@@ -68,6 +68,49 @@ def test_tool_then_answer_flow(data):
     assert any(m["role"] == "tool" for m in llm.calls[1]["messages"])
 
 
+def test_chat_tools_enforce_assigned_store_and_advisor_scope(data):
+    from backend.tools import run_tool
+
+    manager = {"role": "store_manager", "store_id": "store_1", "advisor_id": "",
+               "actor_name": "Morgan"}
+    result = run_tool(data, "list_flags", {"limit": 20}, manager)
+    assert "error" not in result
+    assert all(f["store_id"] == "store_1" for f in result["flags"])
+
+    advisor_id = data.flags.loc[data.flags["scope"] != "store", "entity_id"].iat[0]
+    advisor = {"role": "advisor", "store_id": "", "advisor_id": advisor_id,
+               "actor_name": "Avery"}
+    result = run_tool(data, "list_flags", {"limit": 20}, advisor)
+    assert "error" not in result
+    assert all(f["entity_id"] == advisor_id and f["scope"] != "store" for f in result["flags"])
+
+    outside = data.flags.loc[
+        (data.flags["scope"] != "store") & (data.flags["entity_id"] != advisor_id), "flag_id"
+    ].iat[0]
+    assert "error" in run_tool(data, "get_case", {"flag_id": outside}, advisor)
+    assert "error" in run_tool(data, "log_decision", {
+        "flag_id": outside, "decision": "escalate",
+    }, manager)
+    assert "error" in run_tool(data, "log_decision", {
+        "flag_id": outside, "decision": "coach",
+    }, advisor)
+
+
+def test_chat_dispatch_passes_role_scope_to_tools(data):
+    manager = {"role": "store_manager", "store_id": "store_1", "advisor_id": "",
+               "actor_name": "Morgan"}
+    llm = FakeLLM([
+        call("list_flags", {"limit": 20}),
+        say("Here are the patterns in your store for review."),
+    ])
+    events = list(run_chat(
+        data, llm, [{"role": "user", "content": "What patterns should I review?"}], ctx=manager
+    ))
+    result = next(e["result"] for e in events if e["type"] == "tool_result")
+    assert all(flag["store_id"] == "store_1" for flag in result["flags"])
+    assert "store_1" in llm.calls[0]["messages"][0]["content"]
+
+
 def test_invented_number_is_caught(data):
     llm = FakeLLM([call("compare_to_peers", {"entity_id": "adv_19", "metric": "price_residual"}),
                    say("Advisor 19 overcharges by $999 on 77% of deals.")])
@@ -217,6 +260,46 @@ def test_case_brief_falls_back_to_template(data):
     assert b["model"] == "template" and "Suggested next step" in b["text"]
     with pytest.raises(Exception):
         case_brief(data, NoLLM(), None, "nope:adv_99")
+
+
+def test_advisor_brief_preserves_full_id(data):
+    from backend.briefs import case_brief
+
+    deals = data.deals.copy()
+    flags = data.flags.copy()
+    deals["advisor_id"] = deals["advisor_id"].replace({"adv_31": "advisor_211"})
+    flags["entity_id"] = flags["entity_id"].replace({"adv_31": "advisor_211"})
+    flags["flag_id"] = flags["flag_id"].str.replace("adv_31", "advisor_211", regex=False)
+    scoped = WideAngleData.from_frames(deals, flags)
+    context = {"role": "advisor", "store_id": "", "advisor_id": "advisor_211"}
+    llm = FakeAvailable([say("Advisor 31 should review their deals with a manager.")])
+
+    brief = case_brief(scoped, llm, None, "age_rate_gap:advisor_211", context)
+    payload = json.loads(llm.calls[0]["messages"][1]["content"])
+    assert payload["entity_label"] == "Advisor 211"
+    assert "Advisor 211" in brief["text"]
+    assert "Advisor 31" not in brief["text"]
+
+
+def test_digest_intro_prompt_and_payload_are_role_scoped(data):
+    from backend.briefs import digest, digest_intro
+
+    report = digest(data, [])
+    contexts = [
+        {"role": "compliance_lead", "store_id": "", "advisor_id": ""},
+        {"role": "store_manager", "store_id": "store_1", "advisor_id": ""},
+        {"role": "advisor", "store_id": "", "advisor_id": "adv_31"},
+    ]
+    llm = FakeAvailable([say("A scoped summary.") for _ in contexts])
+    for context in contexts:
+        digest_intro(report, llm, None, context)
+
+    prompts = [call["messages"][0]["content"] for call in llm.calls]
+    payloads = [json.loads(call["messages"][1]["content"]) for call in llm.calls]
+    assert "cross-store compliance oversight" in prompts[0]
+    assert "store_1" in prompts[1] and payloads[1]["scope_id"] == "store_1"
+    assert "adv_31" in prompts[2] and payloads[2]["scope_id"] == "adv_31"
+    assert "all stores" not in prompts[2].lower()
 
 
 def test_digest_lists_new_problems_and_respects_decisions(data):

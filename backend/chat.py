@@ -165,8 +165,16 @@ def _echo_call(c) -> dict:
 
 
 def run_chat(data: WideAngleData, llm: LLMClient, messages: list[dict],
-             channel: str = "text") -> Iterator[dict]:
-    system = SYSTEM_PROMPT + ("\n" + VOICE_ADDENDUM if channel == "voice" else "")
+             channel: str = "text", ctx: dict | None = None) -> Iterator[dict]:
+    ctx = ctx or {"role": "compliance_lead", "store_id": "", "advisor_id": "",
+                  "actor_name": "Compliance lead"}
+    role_guidance = {
+        "compliance_lead": "You may discuss cross-store compliance risks and escalation. Keep all recommendations human-reviewed.",
+        "store_manager": f"You are speaking with a store manager for {ctx['store_id']}. Discuss only that store; focus on store patterns and coaching. Do not recommend escalations or dismissals.",
+        "advisor": f"You are speaking with advisor {ctx['advisor_id']}. Discuss only their own flagged patterns and remediation/coaching guidance. Do not compare other people or stores, or propose decisions.",
+    }[ctx["role"]]
+    system = SYSTEM_PROMPT + "\nRole scope: " + role_guidance
+    system += "\n" + VOICE_ADDENDUM if channel == "voice" else ""
     convo: list[dict] = [{"role": "system", "content": system}, *_history(messages)]
     if len(convo) == 1 or convo[-1]["role"] != "user":
         yield {"type": "error", "text": "Send a question first."}
@@ -198,7 +206,7 @@ def run_chat(data: WideAngleData, llm: LLMClient, messages: list[dict],
                 except json.JSONDecodeError:
                     args = c.function.arguments
                 yield {"type": "tool_call", "id": c.id, "name": name, "arguments": args}
-                result = run_tool(data, name, args)
+                result = run_tool(data, name, args, ctx)
                 tool_results.append(result)
                 yield {"type": "tool_result", "id": c.id, "name": name, "result": result}
                 if name == "log_decision" and result.get("status") == "needs_confirmation":

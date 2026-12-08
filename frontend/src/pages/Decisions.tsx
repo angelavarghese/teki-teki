@@ -4,9 +4,11 @@ import { StatusPill } from "../components/Pills";
 import { CATEGORY } from "../labels";
 import { caseHref, go } from "../router";
 import { useAsync } from "../useAsync";
+import { useRole } from "../role";
 
 export function Decisions() {
-  const d = useAsync(api.decisions, []);
+  const { role, store_id, advisor_id } = useRole();
+  const d = useAsync(api.decisions, [role, store_id, advisor_id]);
   const rows = d.data?.decisions ?? [];
   return (
     <div className="page">
@@ -16,14 +18,15 @@ export function Decisions() {
       <div className="card section">
         {rows.length === 0 ? <p className="muted">No decisions yet. Open a case to record one.</p> : (
           <table className="table">
-            <thead><tr><th>When</th><th>Decision</th><th>Pattern</th><th>Note</th><th>By</th></tr></thead>
+            <thead><tr><th>When</th><th>Decision</th><th>Pattern</th><th>Note</th><th>Actor</th><th>Role</th></tr></thead>
             <tbody>{rows.map((r) => (
               <tr key={r.id} className="click" onClick={() => go(caseHref(r.flag_id))}>
                 <td className="tabnum muted">{new Date(r.created_at).toLocaleString()}</td>
                 <td><StatusPill decision={r} /></td>
                 <td>{r.flag_id}</td>
                 <td className="summary">{r.note || <span className="muted">n/a</span>}</td>
-                <td>{r.reviewer}</td>
+                <td>{r.actor_name || r.reviewer}</td>
+                <td>{r.role.replaceAll("_", " ")}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -36,7 +39,7 @@ export function Decisions() {
 export function Methods() {
   const cats = Object.keys(CATEGORY);
   const methods = useAsync(() => Promise.all(cats.map((c) =>
-    fetch(`/api/methods/${c}`).then((r) => r.json() as Promise<{ risk_category: string; method: string }>))), []);
+    api.method(c))), []);
   return (
     <div className="page">
       <div className="eyebrow">How it works</div>
