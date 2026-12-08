@@ -87,6 +87,11 @@ def _cached_text(cache: ChatCache | None, key_text: str, channel: str):
     return key, None
 
 
+def _is_structured_block(text: str) -> bool:
+    stripped = text.lstrip()
+    return stripped.startswith(("{", "[", "```"))
+
+
 def _write(llm: LLMClient, cache: ChatCache | None, system: str, payload: dict, key_text: str,
            channel: str) -> dict | None:
     """One grounded LLM call, cached. None if no provider answers."""
@@ -97,22 +102,38 @@ def _write(llm: LLMClient, cache: ChatCache | None, system: str, payload: dict, 
         return hit
     if not llm.available:
         return None
-    payload = _readable(payload)
+    readable_payload = _readable(payload)
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(readable_payload)},
+    ]
     try:
-        msg, model = llm.complete([{"role": "system", "content": system},
-                                   {"role": "user", "content": json.dumps(payload)}],
-                                  max_tokens=600)
+        msg, model = llm.complete(messages, max_tokens=600)
+        text = (msg.content or "").strip()
+        if not text:
+            return None
+        if _is_structured_block(text):
+            retry_messages = [
+                *messages,
+                {
+                    "role": "system",
+                    "content": (
+                        "Output ONLY plain narrative sentences. Do NOT output JSON objects, "
+                        "key-value blocks, or markdown code fences (```)."
+                    ),
+                },
+            ]
+            msg, model = llm.complete(retry_messages, max_tokens=600)
+            text = (msg.content or "").strip()
+            if not text or _is_structured_block(text):
+                return None
     except LLMUnavailable:
         return None
-    text = (msg.content or "").strip()
-    if not text:
-        return None
-    g = grounding_check(text, [payload])
+    g = grounding_check(text, [readable_payload])
     if cache is not None and key:
         cache.put(key, key_text, [{"type": "answer", "text": text, "model": model},
                                   {"type": "grounding", **g}])
     return {"text": text, "model": model, "cached": False, "grounding": g}
-
 
 # ----------------------------------------------------------------------------- case brief
 def _advisor_label(entity_id: str) -> str:
