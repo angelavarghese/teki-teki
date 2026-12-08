@@ -7,10 +7,10 @@ and decides; nothing is automated against an advisor.
 
 Built by team **TekiTeki** (Angela Varghese, Aditi Shastri, Navyasri Pulipati) for
 **Tek-Qubit: Women of Impact, Edition 2**. Theme 2, *Data Analytics: Insights from Customer Data*,
-sub-topic *F&I Compliance & Fairness Auditor*. Semi-finals: 17 Dec 2026.
-
+sub-topic *F&I Compliance & Fairness Auditor*. 
+- **GitHub Repository**: [https://github.com/angelavarghese/teki-teki](https://github.com/angelavarghese/teki-teki)
+- **Live Frontend App (Vercel):** Set to your deployed [https://wideangle-tekiteki.vercel.app/](https://wideangle-tekiteki.vercel.app/) URL (wired via `VITE_API_BASE_URL` against the Render backend)
 - **Live Backend API (Render):** [https://wideangle-backend.onrender.com](https://wideangle-backend.onrender.com)
-- **Live Frontend App (Vercel):** Set to your deployed `https://<your-app>.vercel.app` URL (wired via `VITE_API_BASE_URL` against the Render backend)
 - **Slides & Demo Video:** Stored in [`slides-and-video/`](slides-and-video/) (presentation deck and walkthrough video assets)
 
 > The default v6 benchmark is synthetic only: it preserves every v5 deal and adds three varied
