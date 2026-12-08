@@ -9,6 +9,10 @@ Built by team **TekiTeki** (Angela Varghese, Aditi Shastri, Navyasri Pulipati) f
 **Tek-Qubit: Women of Impact, Edition 2**. Theme 2, *Data Analytics: Insights from Customer Data*,
 sub-topic *F&I Compliance & Fairness Auditor*. Semi-finals: 17 Dec 2026.
 
+- **Live Backend API (Render):** [https://wideangle-backend.onrender.com](https://wideangle-backend.onrender.com)
+- **Live Frontend App (Vercel):** Set to your deployed `https://<your-app>.vercel.app` URL (wired via `VITE_API_BASE_URL` against the Render backend)
+- **Slides & Demo Video:** Stored in [`slides-and-video/`](slides-and-video/) (presentation deck and walkthrough video assets)
+
 > The default v6 benchmark is synthetic only: it preserves every v5 deal and adds three varied
 > population stress profiles with multi-label planted scenarios. Its 48,368 evaluation deals and
 > separate clean reference sample are synthetic; the profiles are not empirical estimates.
@@ -43,6 +47,16 @@ On the checked-in seed-42 benchmark, exact flag precision is **32.7%** (17/52 fl
 relevance precision is **42.3%** (22/52), and exact scenario recall is **65.4%** (17/26). The
 held-out synthetic profile caught 2/5 positive scenarios and had 7 false-positive flags among 10.
 These are benchmark results, not estimates of real-world performance.
+
+## Deployment & Live Links
+
+Wide Angle is split across **Render** (FastAPI backend + detection/LLM services at
+`https://wideangle-backend.onrender.com`) and **Vercel** (React/Vite static frontend configured with
+`VITE_API_BASE_URL` and CORS allowed via `FRONTEND_ORIGINS` / Vercel origins).
+
+- **Backend Service (Render):** `https://wideangle-backend.onrender.com` (free-tier web service; cold starts after idle periods may take ~30–60 seconds on the first request).
+- **Frontend Web App (Vercel):** Replace `<your-app>.vercel.app` with your live Vercel deployment URL once published, and ensure `VITE_API_BASE_URL=https://wideangle-backend.onrender.com` is set in Vercel's environment variables.
+- **Presentation & Video (`slides-and-video/`):** Upload and link your pitch slides and demo video files inside `slides-and-video/` for reviewers and semi-final submissions.
 
 ## Quick start
 
@@ -107,6 +121,7 @@ deals CSV ──► wideangle/  engine: features → expected-vs-actual models �
 | `frontend/` | React + TypeScript + Vite web app |
 | `tests/` | Engine, API, tool and chat tests (a scripted fake LLM, so no network) |
 | `tekiteki-assets-sat/` | v5 legacy and v6 default synthetic benchmark CSVs, evaluation sidecars, product catalog, original Colab notebook |
+| `slides-and-video/` | Presentation deck (PPT/PDF) and walkthrough/demo video files |
 | `docs/` | Project docs (below) |
 | `outputs/` | Generated: flags, scored deals, scorecards, decision log, answer cache (git-ignored) |
 | `TekiTeki_2.pdf` | The idea-round pitch deck |
