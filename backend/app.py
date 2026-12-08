@@ -119,8 +119,16 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Wide Angle API", version="0.2.0", lifespan=lifespan,
               description="Pattern-level F&I compliance screening. Flags are for human review.")
-app.add_middleware(  # Vite dev server
-    CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+frontend_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.environ.get("FRONTEND_ORIGINS", "").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(dict.fromkeys([
+        "http://localhost:5173", "http://127.0.0.1:5173", *frontend_origins,
+    ])),
     allow_methods=["*"], allow_headers=["*"])
 
 
@@ -353,5 +361,11 @@ async def transcribe(request: Request):
     except LLMUnavailable as e:
         raise HTTPException(503, str(e)) from None
     return {"text": text}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
 
 

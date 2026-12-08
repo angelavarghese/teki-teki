@@ -9,6 +9,9 @@ export interface RoleContext {
 }
 
 const ROLE_STORAGE_KEY = "wideangle.role";
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+const apiUrl = (path: string) => `${API_BASE_URL}/api${path}`;
+
 export function saveRoleContext(context: RoleContext) {
   if (typeof localStorage !== "undefined") localStorage.setItem(ROLE_STORAGE_KEY, JSON.stringify(context));
 }
@@ -164,7 +167,7 @@ async function get<T>(path: string, params?: Record<string, string | number | un
           .map(([k, v]) => [k, String(v)]),
       )
     : "";
-  const res = await fetch(`/api${path}${q}`, { headers: roleHeaders() });
+  const res = await fetch(apiUrl(`${path}${q}`), { headers: roleHeaders() });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.detail ?? `${res.status} ${res.statusText}`);
@@ -182,7 +185,7 @@ export const api = {
   decisions: () => get<{ decisions: Decision[] }>("/decisions"),
   method: (category: string) => get<{ risk_category: string; method: string }>(`/methods/${category}`),
   addDecision: async (body: { flag_id: string; decision: DecisionKind; note: string; source?: "ui" | "chat" }, context: RoleContext = getRoleContext()) => {
-    const res = await fetch("/api/decisions", {
+    const res = await fetch(apiUrl("/decisions"), {
       method: "POST",
       headers: roleHeaders({ "Content-Type": "application/json" }, context),
       body: JSON.stringify({ reviewer: context.actor_name, source: "ui", ...body }),
@@ -191,18 +194,18 @@ export const api = {
     return (await res.json()) as Decision;
   },
   brief: async (flagId: string, context: RoleContext = getRoleContext()) => {
-    const res = await fetch(`/api/flags/${encodeURIComponent(flagId)}/brief`, { method: "POST", headers: roleHeaders(undefined, context) });
+    const res = await fetch(apiUrl(`/flags/${encodeURIComponent(flagId)}/brief`), { method: "POST", headers: roleHeaders(undefined, context) });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Couldn't write the brief");
     return (await res.json()) as WrittenText & { flag_id: string };
   },
   transcribe: async (audio: Blob) => {
-    const res = await fetch("/api/transcribe", { method: "POST", headers: roleHeaders({ "Content-Type": audio.type || "audio/webm" }), body: audio });
+    const res = await fetch(apiUrl("/transcribe"), { method: "POST", headers: roleHeaders({ "Content-Type": audio.type || "audio/webm" }), body: audio });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Couldn't transcribe");
     return ((await res.json()) as { text: string }).text;
   },
   digest: (intro = false) => get<Digest>("/digest", { intro: intro ? "true" : undefined }),
   runTool: async (name: string, args: Record<string, unknown>) => {
-    const res = await fetch("/api/tools/run", {
+    const res = await fetch(apiUrl("/tools/run"), {
       method: "POST",
       headers: roleHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ name, arguments: args }),
@@ -238,7 +241,7 @@ export async function chatStream(
   signal?: AbortSignal,
   channel: "text" | "voice" = "text",
 ) {
-  const res = await fetch("/api/chat", {
+  const res = await fetch(apiUrl("/chat"), {
     method: "POST",
     headers: roleHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ messages, channel }),
