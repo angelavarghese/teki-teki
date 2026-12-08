@@ -187,7 +187,7 @@ def _compact_case(data: WideAngleData, flag_id: str) -> dict:
     return case
 
 
-def run_tool(data: WideAngleData, name: str, arguments: Any) -> dict:
+def run_tool(data: WideAngleData, name: str, arguments: Any, ctx: dict | None = None) -> dict:
     """Run a tool by name. `arguments` may be a dict or a JSON string (as LLMs send it).
     Always returns a dict; problems come back as {"error": ...}."""
     if name not in TOOL_NAMES:
@@ -201,42 +201,76 @@ def run_tool(data: WideAngleData, name: str, arguments: Any) -> dict:
         return {"error": "Arguments must be a JSON object."}
     # Open models sometimes send null or "" for optional fields; drop them.
     arguments = {k: v for k, v in arguments.items() if v not in (None, "")}
+    ctx = ctx or Q.scope_context()
     for k in ("entity_id", "store_id"):  # 'advisor 7' / 'adv_7' -> 'adv_07'
         if isinstance(arguments.get(k), (str, int)):
             arguments[k] = Q.normalize_entity_id(data, arguments[k])
+
+    if ctx["role"] == "store_manager":
+        if not ctx.get("store_id"):
+            return {"error": "Store manager requires an assigned store."}
+        if arguments.get("store_id") not in (None, ctx["store_id"]):
+            return {"error": "Store outside assigned scope."}
+        if arguments.get("entity_id") and arguments["entity_id"] != ctx["store_id"]:
+            if arguments["entity_id"] not in set(data.deals.loc[
+                    data.deals["store_id"] == ctx["store_id"], "advisor_id"]):
+                return {"error": "Entity outside assigned store scope."}
+        scoped_deals = data.deals[data.deals["store_id"] == ctx["store_id"]]
+    elif ctx["role"] == "advisor":
+        if not ctx.get("advisor_id"):
+            return {"error": "Advisor requires an assigned advisor."}
+        if arguments.get("entity_id") not in (None, ctx["advisor_id"]):
+            return {"error": "Entity outside assigned advisor scope."}
+        if arguments.get("store_id"):
+            return {"error": "Store queries are unavailable to advisors."}
+        scoped_deals = data.deals[data.deals["advisor_id"] == ctx["advisor_id"]]
+    else:
+        scoped_deals = data.deals
+    scoped_flags = Q.apply_flag_scope(data, data.flags, ctx)
+    scoped_data = WideAngleData(deals=scoped_deals, flags=scoped_flags)
 
     try:
         if name == "get_overview":
             if arguments:
                 return {"error": "get_overview takes no arguments."}
-            result = Q.get_overview(data)
+            result = Q.get_overview(scoped_data)
         elif name == "rank_entities":
             a = RankArgs(**arguments)
-            result = Q.rank_entities(data, a.metric, a.level, a.order, a.limit, a.store_id)
+            if ctx["role"] == "store_manager":
+                if a.level == "store":
+                    return {"error": "Store managers may rank advisors within their assigned store."}
+                a.store_id = ctx["store_id"]
+            if ctx["role"] == "advisor":
+                return {"error": "Advisor ranking is not available."}
+            result = Q.rank_entities(scoped_data, a.metric, a.level, a.order, a.limit, a.store_id)
         elif name == "get_profile":
-            result = Q.get_profile(data, EntityArgs(**arguments).entity_id)
+            result = Q.get_profile(scoped_data, EntityArgs(**arguments).entity_id)
         elif name == "list_flags":
             a = ListFlagsArgs(**arguments)
-            result = Q.list_flags(data, a.risk_category, a.store_id, a.entity_id, a.limit)
+            result = Q.list_flags(data, a.risk_category, a.store_id, a.entity_id, a.limit, ctx)
         elif name == "get_case":
-            result = _compact_case(data, FlagIdArgs(**arguments).flag_id)
+            result = _compact_case(scoped_data, FlagIdArgs(**arguments).flag_id)
         elif name == "compare_to_peers":
             a = EntityMetricArgs(**arguments)
-            result = Q.compare_to_peers(data, a.entity_id, a.metric)
+            result = Q.compare_to_peers(scoped_data, a.entity_id, a.metric)
         elif name == "get_trend":
             a = EntityMetricArgs(**arguments)
-            result = Q.get_trend(data, a.entity_id, a.metric)
+            result = Q.get_trend(scoped_data, a.entity_id, a.metric)
         elif name == "breakdown":
             a = BreakdownArgs(**arguments)
-            result = Q.breakdown(data, a.entity_id, a.metric, a.by, a.product)
+            result = Q.breakdown(scoped_data, a.entity_id, a.metric, a.by, a.product)
         elif name == "get_deals":
             a = GetDealsArgs(**arguments)
-            result = Q.get_deals(data, a.flag_id, a.limit)
+            result = Q.get_deals(scoped_data, a.flag_id, a.limit)
         elif name == "explain_method":
             result = Q.explain_method(ExplainArgs(**arguments).risk_category)
         else:  # log_decision
             a = LogDecisionArgs(**arguments)
-            Q.get_deals(data, a.flag_id, 1)  # raises QueryError if the flag doesn't exist
+            flag = Q._flag_row(scoped_data, a.flag_id)
+            if ctx["role"] == "advisor":
+                return {"error": "Advisors cannot submit decisions."}
+            if ctx["role"] == "store_manager" and a.decision not in ("coach", "monitor"):
+                return {"error": "Store managers may only coach or monitor."}
             result = {"status": "needs_confirmation",
                       "pending_decision": {"flag_id": a.flag_id, "decision": a.decision,
                                            "note": a.note},

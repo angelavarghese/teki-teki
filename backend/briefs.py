@@ -45,7 +45,8 @@ Format (plain text, no headings other than these three labels, at most 110 words
 **Suggested next step:** 1 sentence.
 
 This is a screening signal for human review, not a finding: never say anyone broke the law, \
-discriminated or committed fraud. Refer to advisors as "advisor 31" and use they/them."""
+discriminated or committed fraud. Use the exact entity label provided in the evidence; never infer \
+or substitute an advisor ID. Use they/them for advisors."""
 
 DIGEST_PROMPT = """You write the 2-3 sentence opening of a weekly compliance digest for a car \
 dealership group. You get the digest as JSON. Say what most needs attention and why, using ONLY \
@@ -114,7 +115,15 @@ def _write(llm: LLMClient, cache: ChatCache | None, system: str, payload: dict, 
 
 
 # ----------------------------------------------------------------------------- case brief
-def _brief_payload(data: WideAngleData, flag_id: str) -> dict:
+def _advisor_label(entity_id: str) -> str:
+    import re
+
+    match = re.fullmatch(r"(?:adv|advisor)_(\d+)", entity_id)
+    return f"Advisor {match.group(1)}" if match else entity_id
+
+
+def _brief_payload(data: WideAngleData, flag_id: str, ctx: dict | None = None) -> dict:
+    ctx = ctx or {"role": "compliance_lead"}
     case = Q.get_case(data, flag_id)
     keep = ["flag_id", "risk_category", "entity_id", "store_id", "segment", "product", "metric",
             "value", "baseline", "effect_size", "effect_unit", "threshold", "n", "q_value",
@@ -125,6 +134,14 @@ def _brief_payload(data: WideAngleData, flag_id: str) -> dict:
            "breakdown": case["breakdown"]["groups"][:8],
            "example_deals": deals, "method": case["method"],
            "standard_next_step": NEXT_STEP.get(f["risk_category"])}
+    if str(f.get("entity_id", "")).startswith(("adv_", "advisor_")):
+        out["entity_label"] = _advisor_label(str(f["entity_id"]))
+    if ctx["role"] == "store_manager":
+        out["audience"] = "store manager; focus on store process and coaching, not compliance escalation"
+        out["standard_next_step"] = "Review the store process and coach the team on the documented pattern."
+    elif ctx["role"] == "advisor":
+        out["audience"] = "advisor; focus on deal remediation and coaching, not peer comparisons or escalation"
+        out["standard_next_step"] = "Review the example deals with your manager and follow the relevant process guidance."
     if f.get("onset_month"):
         # change over time: the story is before vs after, not the six-month average vs peers
         out["change_over_time"] = {
@@ -133,13 +150,13 @@ def _brief_payload(data: WideAngleData, flag_id: str) -> dict:
             "deals_since_onset": f["n"], "unit": case["peer_comparison"]["unit"]}
         for k in ("value", "baseline", "effect_size", "effect_unit", "threshold"):
             out["flag"].pop(k, None)
-    else:
+    elif ctx["role"] != "advisor":
         out["peer_comparison"] = case["peer_comparison"]
     return out
 
 
-def template_brief(data: WideAngleData, flag_id: str) -> str:
-    p = _brief_payload(data, flag_id)
+def template_brief(data: WideAngleData, flag_id: str, ctx: dict | None = None) -> str:
+    p = _brief_payload(data, flag_id, ctx)
     f, pc = p["flag"], p.get("peer_comparison") or {}
     pct = pc.get("percentile")
     peer = (f" Compared with {pc['peer_count']} peers, this sits at the "
@@ -151,13 +168,24 @@ def template_brief(data: WideAngleData, flag_id: str) -> str:
 
 
 def case_brief(data: WideAngleData, llm: LLMClient, cache: ChatCache | None,
-               flag_id: str) -> dict:
-    payload = _brief_payload(data, flag_id)  # raises QueryError for an unknown flag
-    key_text = f"brief {flag_id} " + json.dumps(payload, sort_keys=True, default=str)
-    out = _write(llm, cache, BRIEF_PROMPT, payload, key_text, "brief")
+               flag_id: str, ctx: dict | None = None) -> dict:
+    ctx = ctx or {"role": "compliance_lead", "store_id": "", "advisor_id": ""}
+    payload = _brief_payload(data, flag_id, ctx)  # raises QueryError for an unknown flag
+    key_text = f"brief {ctx['role']}:{ctx.get('store_id')}:{ctx.get('advisor_id')} {flag_id} " + json.dumps(payload, sort_keys=True, default=str)
+    prompt = BRIEF_PROMPT
+    if ctx["role"] == "store_manager":
+        prompt += " The audience is the assigned store manager: focus on store-level pattern review and coaching, never compliance escalation."
+    elif ctx["role"] == "advisor":
+        prompt += " The audience is the advisor: give deal remediation and coaching guidance, not peer comparisons or disciplinary recommendations. Use the exact entity_label from the JSON for the advisor's identity."
+    out = _write(llm, cache, prompt, payload, key_text, f"brief:{ctx['role']}:{ctx.get('store_id')}:{ctx.get('advisor_id')}")
     if out:
+        if payload.get("entity_label"):
+            import re
+
+            label = payload["entity_label"]
+            out["text"] = re.sub(r"\b(?:advisor|adv)[_ ]?\d+\b", label, out["text"], flags=re.I)
         return {"flag_id": flag_id, **out}
-    return {"flag_id": flag_id, "text": template_brief(data, flag_id), "model": "template",
+    return {"flag_id": flag_id, "text": template_brief(data, flag_id, ctx), "model": "template",
             "cached": False, "grounding": {"checked": [], "unverified": []}}
 
 
@@ -228,8 +256,29 @@ def digest(data: WideAngleData, decisions: list[dict]) -> dict:
     })
 
 
-def digest_intro(dig: dict, llm: LLMClient, cache: ChatCache | None) -> dict | None:
+def digest_intro(dig: dict, llm: LLMClient, cache: ChatCache | None,
+                 ctx: dict | None = None) -> dict | None:
+    ctx = ctx or {"role": "compliance_lead", "store_id": "", "advisor_id": ""}
     slim = {k: dig[k] for k in ("period", "open_flags", "reviewed_flags", "needs_attention",
                                 "new_recently", "decisions_by_kind", "watchlist")}
-    key_text = "digest " + json.dumps(slim, sort_keys=True, default=str)
-    return _write(llm, cache, DIGEST_PROMPT, slim, key_text, "digest")
+    common = "Use ONLY numbers in the JSON (shares like 0.49 as 49%; never quote flag ids, ranks or scores). " \
+        "Write 2-3 plain sentences, no lists or headings, at most 70 words. These are screening " \
+        "signals for human review, not findings. Do not speculate about motive or intent."
+    role_prompts = {
+        "compliance_lead": "You write a cross-store compliance oversight summary for the compliance lead. "
+        "Prioritize the most important patterns across the dealership group and end with one useful "
+        "compliance review action.",
+        "store_manager": f"You write a coaching summary only for {ctx.get('store_id')} and its advisors. "
+        "Do not mention other stores or group-wide oversight. End with one store process or team coaching action.",
+        "advisor": f"Address advisor {ctx.get('advisor_id')} personally. Summarize only this advisor's own "
+        "deals, flags and activity. Do not reference the dealership group, other advisors, or store-level "
+        "compliance oversight. End with one practical remediation or coaching action for this advisor.",
+    }
+    prompt = role_prompts[ctx["role"]] + " " + common
+    scope = f"{ctx['role']}:{ctx.get('store_id', '')}:{ctx.get('advisor_id', '')}"
+    slim["audience"] = role_prompts[ctx["role"]]
+    slim["scope_id"] = ctx.get("store_id") if ctx["role"] == "store_manager" else (
+        ctx.get("advisor_id") if ctx["role"] == "advisor" else "all"
+    )
+    key_text = f"digest {scope} " + json.dumps(slim, sort_keys=True, default=str)
+    return _write(llm, cache, prompt, slim, key_text, f"digest:{scope}")

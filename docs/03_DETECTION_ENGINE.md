@@ -1,8 +1,7 @@
 # 03 — Detection Engine
 
-> **Update 6 Dec:** the engine is now the `wideangle/` Python package (Phase 1). Jump to
-> [Phase 1 results](#phase-1-results-wideangle-package) for what changed and the current numbers.
-> The sections below describe the original notebook and are kept for reference.
+> **Current default:** the `wideangle/` package scores the v6 synthetic benchmark. The original
+> notebook and v4/v5 scorecards below are historical references; they are not v6 results.
 
 The engine lives in the same Colab notebook in **two copies**:
 
@@ -15,6 +14,53 @@ thresholds frozen.
 
 Stack: pandas, numpy, scipy.stats, scikit-learn (LogisticRegression, Ridge, IsolationForest,
 StandardScaler, OneHotEncoder).
+
+## Current v6 benchmark workflow
+
+The v6 evaluation set preserves every v5 row and adds three synthetic population stress profiles.
+The fit set is a separate clean reference sample from the two development profiles; the held-out
+`heterogeneous_holdout` profile is excluded. No real or anonymized data is present, and the profile
+mixes are not empirical estimates.
+
+The reference-trained attach and price models are fit separately per product; rate markup and the
+Isolation Forest are fit on the full reference sample. These models then score only the evaluation
+deals. The planted label, profile metadata, scenario truth and answer key are evaluation-only and
+never enter feature/model fitting or detection.
+
+`fairdesk_scenario_truth_v6.csv` is multi-label: every planted scenario affecting a deal has its own
+row, including overlapping scenarios. `fairdesk_profile_manifest_v6.csv` identifies each deal's
+profile and split. The evaluator reports:
+
+- **Exact flag precision:** matching risk category and target entity, including segment/product
+  for scoped flags, divided by all flags.
+- **Flag relevance precision:** exact flags plus cross-category flags on entities with any
+  positively planted issue, divided by all flags.
+- **Scenario recall:** positive answer-key scenarios detected exactly, divided by positive
+  scenarios.
+- The same flag precision, relevance, false-positive counts and scenario recall by profile.
+
+Run `python -m wideangle.run` for the default v6 scorecard, or use `--seeds 42 999 7` for fresh
+synthetic v6 runs with frozen thresholds. To reproduce the legacy scorecard, explicitly pass both
+the v5 deals and answer-key paths. Real/anonymized data remains deferred.
+
+Seed 42 on the checked-in assets produced **17/52 exact flags** (32.7% exact precision), **22/52
+relevant flags** (42.3% relevance precision), and **17/26 positive scenarios detected exactly**
+(65.4% recall). Per-profile results:
+
+| Evaluation profile | Exact scenarios caught | Exact precision | Relevance precision | False-positive flags |
+|---|---:|---:|---:|---:|
+| `legacy_v5` | 10/11 | 45.5% | 59.1% | 9 |
+| `used_credit_mix` | 3/5 | 60% | 60% | 2 |
+| `new_prime_mix` | 2/5 | 13.3% | 20% | 12 |
+| `heterogeneous_holdout` | 2/5 | 20% | 30% | 7 |
+
+This single synthetic run is diagnostic, not a real-world performance estimate. In particular,
+the holdout result shows that the current frozen detectors do not generalize consistently to the
+synthetic stress profiles; thresholds were not adjusted against the holdout. The event-truth
+classifier ties flags to the scenario's target entity type, so an advisor-level issue does not by
+itself make a store-level flag relevant.
+
+## Original notebook engine (historical)
 
 ## Step 1 — Load and remove the leakage column
 
@@ -32,7 +78,7 @@ StandardScaler, OneHotEncoder).
 | `present_to_sign_sec` / `is_rushed_close` | signed less than 150 s after the product was presented |
 | `is_age_62_plus` | `customer_age >= 62` |
 
-## Step 3 — Baseline ("expected") models, all fitted on the whole dataset
+## Step 3 — Baseline ("expected") models (original notebook, fitted on the whole dataset)
 
 1. **Attach model:** a logistic regression for each product. Inputs: LTV, vehicle age, mileage,
    value, term, coverage, buy rate, credit tier. Output: `p_attach_hat`, used for observed/expected
@@ -61,7 +107,7 @@ StandardScaler, OneHotEncoder).
 | S10 | For each advisor, the share of deals the Isolation Forest marks as anomalies | > 25% |
 | S11 | Attach O/E for **adv_22 only** | flags if O/E > 1.35 (it should not) |
 
-## Step 5 — Evaluation
+## Step 5 — Evaluation (original notebook)
 
 Scoring is per **scenario**: a scenario counts as "predicted" if its detector produced *any* flag.
 The script compares this with `should_flag` and reports TP/TN/FP/FN, precision, recall, F1 and

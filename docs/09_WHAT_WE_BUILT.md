@@ -5,8 +5,9 @@ semi-finals. The other docs go deeper on each part; this one is the overview.
 
 ## In one paragraph
 
-Wide Angle is now a working prototype. A Python engine screens 14,000 synthetic F&I deals and
-raises ranked flags for risky patterns across advisors, stores, customer segments and months.
+Wide Angle is now a working prototype. A Python engine screens a 48,368-deal synthetic v6
+benchmark across varied population profiles and raises ranked flags for risky patterns across
+advisors, stores, customer segments and months.
 A FastAPI backend serves the results. A T1-style web app shows them: a home page with an AI-written
 digest, a risk queue, a heatmap, case pages with a one-click compliance brief, and a decision log.
 An AI assistant answers questions in text or by voice. It can only use numbers it fetched through
@@ -27,6 +28,7 @@ Groq and Gemini tiers with automatic fallback and an answer cache for the demo.
 | Latency | Answer cache, pre-demo warm-up, no SDK retries, low reasoning effort: 2–6 s live, ~0.3 s cached. |
 | Everyday questions | Added overview, ranking and profile tools ("how many stores?", "who's highest?", "tell me about advisor 12"). |
 | Engine extras | S10 fix, new store-level drift scenario and detector (S13); flat-attach idea tried and dropped. |
+| Benchmark v6 | Preserved all v5 rows, added synthetic population stress profiles and a separate clean reference sample; real/anonymized data remains deferred. |
 | Case brief and digest | "Write brief" on case pages; AI-summarised digest on the home page. |
 | Voice | Mic button, Groq Whisper speech-to-text, answers read aloud. |
 | Visual review | Screenshots checked; drift cases now show before vs after; ids and q-values made readable. |
@@ -48,11 +50,16 @@ Groq and Gemini tiers with automatic fallback and an answer cache for the demo.
   - minimum sample sizes
   - shrinkage for small groups
   - the planted label is dropped before anything runs, and a test proves it's never used
-- **Honest evaluation:** entity-level scoring, a decoy test across all advisors, and multi-seed runs
-  with frozen thresholds.
-- **Data v5** (`tekiteki-assets-sat/fairdesk_synthetic_deals_v5.csv`) is v4 plus S13, a store_1
-  price change from month 5. It is added after v4 with its own random stream, so every v4 row is
-  unchanged, and a test checks this.
+- **Honest evaluation:** v6 scores exact category/entity matches separately from relevant
+  cross-category flags, uses multi-label scenario truth, and reports per-profile results.
+- **Data v5** remains the reproducible legacy baseline. **Data v6** is the default augmented
+  synthetic benchmark: v5 rows are preserved, three synthetic population stress profiles are
+  appended, and the baselines fit on a separate clean synthetic reference sample. The held-out
+  profile is excluded from reference fitting; profiles are not empirical population estimates.
+  On seed 42, v6 reports 32.7% exact flag precision, 42.3% flag relevance precision, and 65.4%
+  exact scenario recall; the heterogeneous holdout caught 2/5 positive scenarios and produced
+  7 false-positive flags out of 10. These are synthetic benchmark results only.
+  Real/anonymized data remains deferred.
 
 ### Engine changes today
 
@@ -62,7 +69,7 @@ Groq and Gemini tiers with automatic fallback and an answer cache for the demo.
 | **S13 store drift** (new) | CUSUM on four store metrics against the store's own first 3 months, flagged only if at least 60% of its advisors moved with it. Caught **11/11**, onset month exact. |
 | **Flat attach across credit tiers** (deck example) | Tried and **dropped**: the synthetic world has almost no credit-tier gradient, so it can't be detected, and it flagged the decoy. Documented in the generator and in doc 08. |
 
-### Results (11 fresh datasets, thresholds frozen, 3 never seen while tuning)
+### Historical v5 results (11 fresh datasets, thresholds frozen, 3 never seen while tuning)
 
 | | Result |
 |---|---|
@@ -146,8 +153,8 @@ Groq and Gemini tiers with automatic fallback and an answer cache for the demo.
 
 ## 5. Tests
 
-`pytest -q` runs 50 tests in about a minute. They need no network and no API quota (they use a
-scripted fake LLM). Coverage:
+`python -m pytest -q` runs the tests without network access or API quota (they use a scripted fake
+LLM). Coverage:
 - engine regression, data reproduction, and proof that the label is never used
 - API endpoints, all 11 tools, and invalid arguments
 - the chat loop, the grounding check, Gemini quirks and the cache

@@ -7,6 +7,7 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let live = true;
+    setData(null);
     setError(null);
     fn().then((d) => live && setData(d)).catch((e) => live && setError(String(e.message ?? e)));
     return () => { live = false; };

@@ -9,8 +9,10 @@ Built by team **TekiTeki** (Angela Varghese, Aditi Shastri, Navyasri Pulipati) f
 **Tek-Qubit: Women of Impact, Edition 2**. Theme 2, *Data Analytics: Insights from Customer Data*,
 sub-topic *F&I Compliance & Fairness Auditor*. Semi-finals: 17 Dec 2026.
 
-> All data is synthetic: 14,000 deals with 12 planted patterns (one of them a decoy) and a
-> separate answer key used only for evaluation.
+> The default v6 benchmark is synthetic only: it preserves every v5 deal and adds three varied
+> population stress profiles with multi-label planted scenarios. Its 48,368 evaluation deals and
+> separate clean reference sample are synthetic; the profiles are not empirical estimates.
+> Real/anonymized data is deferred.
 
 ## What it does
 
@@ -32,17 +34,15 @@ sub-topic *F&I Compliance & Fairness Auditor*. Semi-finals: 17 Dec 2026.
 
 ## Results
 
-Thresholds were frozen before testing. Each run uses a fresh synthetic dataset, and 3 of the 11
-datasets were never looked at while the detectors were changed.
+The v6 evaluator reports exact category/entity precision separately from flag relevance
+(including cross-category flags on entities with planted issues), scenario recall, and per-profile
+results. The v5 scorecard remains available as a reproducible legacy baseline; see
+[docs/03_DETECTION_ENGINE.md](docs/03_DETECTION_ENGINE.md) for the current evaluation protocol.
 
-| | 11 fresh datasets |
-|---|---|
-| 10 of the 11 planted problems | caught **11/11** each |
-| The hardest case (a price gap for one segment on a handful of deals) | **10/11** |
-| Decoy advisor (high attach explained by customer mix) | **never flagged** |
-| Innocent advisors or stores flagged | **0** |
-
-Details: [docs/03_DETECTION_ENGINE.md](docs/03_DETECTION_ENGINE.md).
+On the checked-in seed-42 benchmark, exact flag precision is **32.7%** (17/52 flags), flag
+relevance precision is **42.3%** (22/52), and exact scenario recall is **65.4%** (17/26). The
+held-out synthetic profile caught 2/5 positive scenarios and had 7 false-positive flags among 10.
+These are benchmark results, not estimates of real-world performance.
 
 ## Quick start
 
@@ -52,7 +52,7 @@ Needs Python 3.12+ and Node 20+ (tested on Python 3.12, Node 22, Windows).
 python -m venv .venv
 .venv\Scripts\activate                 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-python -m wideangle.run                # score the data -> outputs/ (about 10 s)
+python -m wideangle.run                # score the v6 benchmark -> outputs/
 uvicorn backend.app:app --port 8000    # API; interactive docs at http://127.0.0.1:8000/docs
 ```
 
@@ -77,8 +77,9 @@ restart the API, because it reads the cache at startup.
 |---|---|
 | `python -m wideangle.run` | Score the shipped dataset, print the scorecard, write `outputs/` |
 | `python -m wideangle.run --input my_deals.csv` | Score any CSV with the same columns |
-| `python -m wideangle.run --seeds 42 999 7` | Generate fresh data per seed and report hit rates |
-| `pytest -q` | 50 tests, about a minute; no network or API quota needed |
+| `python -m wideangle.run --input tekiteki-assets-sat/fairdesk_synthetic_deals_v5.csv --answer-key tekiteki-assets-sat/fairdesk_answer_key_v5.csv` | Reproduce the legacy v5 scorecard |
+| `python -m wideangle.run --seeds 42 999 7` | Generate fresh v6 data per seed and report exact and per-profile metrics |
+| `python -m pytest -q` | Run all tests; no network or API quota needed |
 | `python -m backend.prewarm [--refresh]` | Warm and check the demo answers, case briefs and digest |
 
 ## How it fits together
@@ -105,7 +106,7 @@ deals CSV ──► wideangle/  engine: features → expected-vs-actual models �
 | `backend/` | `app.py` (API), `tools.py` (assistant tools), `chat.py` (tool loop and number check), `llm_client.py` (provider fallback, Whisper), `briefs.py` (case brief and digest), `chat_cache.py` + `prewarm.py` (answer cache), `decisions.py` (append-only decision log) |
 | `frontend/` | React + TypeScript + Vite web app |
 | `tests/` | Engine, API, tool and chat tests (a scripted fake LLM, so no network) |
-| `tekiteki-assets-sat/` | Datasets (`fairdesk_synthetic_deals_v5.csv` is current; v4 is the original), answer keys, product catalog, the original Colab notebook |
+| `tekiteki-assets-sat/` | v5 legacy and v6 default synthetic benchmark CSVs, evaluation sidecars, product catalog, original Colab notebook |
 | `docs/` | Project docs (below) |
 | `outputs/` | Generated: flags, scored deals, scorecards, decision log, answer cache (git-ignored) |
 | `TekiTeki_2.pdf` | The idea-round pitch deck |
@@ -128,11 +129,11 @@ The code and data files sometimes use the earlier working name *FairDesk*.
 
 ## Limits
 
-- **Synthetic data only.** Real-data validation needs Tekion's deal schema and Deal Guard's
-  event feed, which are not simulated here.
+- **Synthetic data only.** Real/anonymized data is deferred. Validation on real data needs Tekion's
+  deal schema and Deal Guard's event feed, which are not simulated here.
 - **The deck's "attach flat across credit tiers" check isn't built.** In this synthetic data,
   attach barely depends on credit tier, so it can't be detected; it needs data with a real
   credit-tier pattern.
-- **Models are fitted on all deals,** including the planted ones. A pilot should fit them on a
-  reference period.
+- **The v6 baselines use a separate clean synthetic reference set.** This does not establish
+  performance on real dealership populations.
 - **Flags are screening signals for human review,** not findings of wrongdoing.

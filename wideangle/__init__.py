@@ -4,7 +4,11 @@ Typical use:
 
     import pandas as pd
     from wideangle import run_engine
-    scored, flags = run_engine(pd.read_csv("tekiteki-assets-sat/fairdesk_synthetic_deals_v4.csv"))
+    from wideangle.config import V6_DEALS_CSV, V6_REFERENCE_DEALS_CSV
+    scored, flags = run_engine(
+        pd.read_csv(V6_DEALS_CSV),
+        reference_deals=pd.read_csv(V6_REFERENCE_DEALS_CSV),
+    )
 """
 from .engine import run_engine
 

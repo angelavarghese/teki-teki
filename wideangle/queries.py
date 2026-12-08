@@ -11,6 +11,7 @@ Guardrails live here, not in the prompt:
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -171,17 +172,35 @@ class WideAngleData:
     flags: pd.DataFrame   # flags table
 
     @classmethod
-    def load(cls, out_dir: Path = C.DEFAULT_OUT_DIR, input_csv: Path = C.DEFAULT_DEALS_CSV):
-        """Load engine outputs, or run the engine (and save outputs) if they don't exist."""
+    def load(
+        cls,
+        out_dir: Path = C.DEFAULT_OUT_DIR,
+        input_csv: Path = C.DEFAULT_DEALS_CSV,
+        reference_csv: Path | None = None,
+    ):
+        """Load matching engine outputs, or score the selected input/reference datasets."""
+        from .cache import cache_manifest_matches, write_cache_manifest
+
+        input_csv = Path(input_csv)
+        if reference_csv is None and input_csv.resolve() == C.DEFAULT_DEALS_CSV.resolve():
+            reference_csv = C.V6_REFERENCE_DEALS_CSV
         flags_p, deals_p = out_dir / "flags.csv", out_dir / "scored_deals.csv"
-        if flags_p.exists() and deals_p.exists():
+        manifest_p = out_dir / "engine_cache_manifest.json"
+        if (
+            flags_p.exists()
+            and deals_p.exists()
+            and cache_manifest_matches(manifest_p, input_csv, reference_csv)
+        ):
             deals, flags = pd.read_csv(deals_p), pd.read_csv(flags_p)
         else:
             from .engine import run_engine
-            deals, flags = run_engine(pd.read_csv(input_csv))
+
+            reference = pd.read_csv(reference_csv) if reference_csv is not None else None
+            deals, flags = run_engine(pd.read_csv(input_csv), reference_deals=reference)
             out_dir.mkdir(parents=True, exist_ok=True)
             deals.to_csv(deals_p, index=False)
             flags.to_csv(flags_p, index=False)
+            write_cache_manifest(manifest_p, input_csv, reference_csv)
         return cls(_prepare(deals), flags)
 
     @classmethod
@@ -243,21 +262,53 @@ _FLAG_BRIEF = ["flag_id", "severity_rank", "risk_category", "scope", "entity_id"
 
 
 # ----------------------------------------------------------------------------- queries
+def scope_context(role: str = "compliance_lead", store_id: str = "", advisor_id: str = "") -> dict:
+    if role not in ("compliance_lead", "store_manager", "advisor"):
+        raise QueryError("Invalid role.")
+    return {"role": role, "store_id": store_id, "advisor_id": advisor_id}
+
+
+def apply_flag_scope(data: WideAngleData, flags: pd.DataFrame, ctx: dict) -> pd.DataFrame:
+    role = ctx.get("role", "compliance_lead")
+    if role == "store_manager":
+        assigned = ctx.get("store_id")
+        if not assigned:
+            raise QueryError("Store manager requires an assigned store.")
+        flags = flags[flags["store_id"] == assigned]
+    elif role == "advisor":
+        assigned = ctx.get("advisor_id")
+        if not assigned:
+            raise QueryError("Advisor requires an assigned advisor.")
+        flags = flags[(flags["entity_id"] == assigned) & (flags["scope"] != "store")]
+    return flags
+
+
 def list_flags(data: WideAngleData, risk_category: str | None = None,
                store_id: str | None = None, entity_id: str | None = None,
-               limit: int = 10) -> dict:
+               limit: int = 10, ctx: dict | None = None, status: str | None = None,
+               reviewed_ids: set[str] | None = None) -> dict:
     """Ranked flags (most severe first), optionally filtered."""
-    f = data.flags
+    scoped = apply_flag_scope(data, data.flags, ctx or scope_context())
+    f = scoped
     if risk_category:
         f = f[f["risk_category"] == risk_category]
     if store_id:
         f = f[f["store_id"] == store_id]
     if entity_id:
         f = f[f["entity_id"] == entity_id]
+    if status:
+        if status not in ("open", "reviewed"):
+            raise QueryError("status must be 'open' or 'reviewed'.")
+        reviewed = reviewed_ids or set()
+        is_reviewed = f["flag_id"].isin(reviewed)
+        f = f[~is_reviewed] if status == "open" else f[is_reviewed]
+    matching = len(f)
     limit = max(1, min(int(limit), 50))
+    f = f.sort_values("severity_rank")[_FLAG_BRIEF].head(limit).copy()
+
     return clean({
-        "total_flags": len(data.flags), "matching": len(f),
-        "flags": f.sort_values("severity_rank")[_FLAG_BRIEF].head(limit).to_dict("records"),
+        "total_flags": len(scoped), "matching": matching,
+        "flags": f.to_dict("records"),
         "note": "Flags are for human review, not conclusions. strength = effect / threshold.",
     })
 
@@ -369,14 +420,19 @@ def get_case(data: WideAngleData, flag_id: str) -> dict:
     by = view["by"]
     if by == "advisor_id" and _entity_kind(data, entity) != "store":
         by = "month"
-    return clean({
+    result = {
         "flag": {k: f[k] for k in data.flags.columns},
         "peer_comparison": compare_to_peers(data, entity, metric),
         "trend": get_trend(data, entity, metric),
         "breakdown": breakdown(data, entity, metric, by, product=product),
         "example_deals": get_deals(data, flag_id)["deals"],
         "method": METHODS.get(f["risk_category"]),
-    })
+    }
+    if f.get("scope") != "store" and entity in set(data.deals["advisor_id"]):
+        result["advisor_store_id"] = data.deals.loc[
+            data.deals["advisor_id"] == entity, "store_id"
+        ].iat[0]
+    return clean(result)
 
 
 def heatmap(data: WideAngleData, metric: str = "rate_residual") -> dict:
@@ -388,9 +444,18 @@ def heatmap(data: WideAngleData, metric: str = "rate_residual") -> dict:
         cells.append({"advisor_id": adv, "month": int(month), "value": v, "n": n})
     stores = (data.deals.drop_duplicates("advisor_id").set_index("advisor_id")["store_id"]
               .to_dict())
+
+    def entity_number(entity_id: str) -> int:
+        numbers = re.findall(r"\d+", str(entity_id))
+        return int(numbers[-1]) if numbers else -1
+
+    ordered_advisors = sorted(stores, key=lambda x: (entity_number(x), x))
+    ordered_stores = sorted(set(stores.values()), key=lambda x: (entity_number(x), x))
     return clean({"metric": metric, "unit": METRICS[metric]["unit"],
                   "metric_label": METRICS[metric]["label"],
-                  "advisors": sorted(stores), "advisor_store": stores,
+                  "advisors": ordered_advisors,
+                  "stores": ordered_stores,
+                  "advisor_store": stores,
                   "months": sorted(int(m) for m in data.deals["month"].unique()),
                   "cells": cells})
 
@@ -517,7 +582,6 @@ def get_profile(data: WideAngleData, entity_id: str) -> dict:
 
 def normalize_entity_id(data: WideAngleData, raw: str) -> str:
     """'advisor 7', 'adv7', 'adv_7', '7' -> 'adv_07'; 'store 3', 'Store_3' -> 'store_3'."""
-    import re
     s = str(raw).strip().lower()
     known_adv, known_store = set(data.deals["advisor_id"]), set(data.deals["store_id"])
     if s in known_adv or s in known_store:

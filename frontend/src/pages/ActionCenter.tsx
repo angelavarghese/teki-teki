@@ -6,11 +6,14 @@ import { CategoryPill, SeverityPill, StatusPill } from "../components/Pills";
 import { catLabel, entityLabel, latestDecisionByFlag, prose } from "../labels";
 import { caseHref, go } from "../router";
 import { useAsync } from "../useAsync";
+import { useRole } from "../role";
 
 export function ActionCenter({ onAskAbout }: { onAskAbout: (flagId: string, category: string) => void }) {
-  const health = useAsync(api.health, []);
-  const flags = useAsync(() => api.flags({ limit: 50 }), []);
-  const decisions = useAsync(api.decisions, []);
+  const { role, store_id, advisor_id } = useRole();
+  const scopeDeps = [role, store_id, advisor_id];
+  const health = useAsync(api.health, scopeDeps);
+  const flags = useAsync(() => api.flags({ limit: 50 }), scopeDeps);
+  const decisions = useAsync(api.decisions, scopeDeps);
   if (flags.error) return <p className="error">Can't reach the API: {flags.error}. Is the backend running?</p>;
   if (!flags.data || !health.data) return <p className="muted">Loading…</p>;
 

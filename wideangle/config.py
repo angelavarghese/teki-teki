@@ -10,8 +10,15 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "tekiteki-assets-sat"
 V4_DEALS_CSV = DATA_DIR / "fairdesk_synthetic_deals_v4.csv"      # original 11 scenarios
 V4_ANSWER_KEY_CSV = DATA_DIR / "fairdesk_answer_key_v4.csv"
-DEFAULT_DEALS_CSV = DATA_DIR / "fairdesk_synthetic_deals_v5.csv"   # v4 + S13 (store drift)
-DEFAULT_ANSWER_KEY_CSV = DATA_DIR / "fairdesk_answer_key_v5.csv"
+V5_DEALS_CSV = DATA_DIR / "fairdesk_synthetic_deals_v5.csv"       # v4 + S13 (store drift)
+V5_ANSWER_KEY_CSV = DATA_DIR / "fairdesk_answer_key_v5.csv"
+V6_DEALS_CSV = DATA_DIR / "fairdesk_synthetic_deals_v6.csv"
+V6_ANSWER_KEY_CSV = DATA_DIR / "fairdesk_answer_key_v6.csv"
+V6_REFERENCE_DEALS_CSV = DATA_DIR / "fairdesk_reference_deals_v6.csv"
+V6_PROFILE_MANIFEST_CSV = DATA_DIR / "fairdesk_profile_manifest_v6.csv"
+V6_SCENARIO_TRUTH_CSV = DATA_DIR / "fairdesk_scenario_truth_v6.csv"
+DEFAULT_DEALS_CSV = V6_DEALS_CSV
+DEFAULT_ANSWER_KEY_CSV = V6_ANSWER_KEY_CSV
 DEFAULT_OUT_DIR = ROOT / "outputs"
 
 # Column that holds the planted label. Evaluation only; never used for detection.

@@ -51,8 +51,11 @@ export function latestDecisionByFlag(decisions: Decision[]) {
   return m;
 }
 
-export const entityLabel = (id: string) =>
-  id.startsWith("adv_") ? `Advisor ${id.slice(4)}` : id.startsWith("store_") ? `Store ${id.slice(6)}` : id;
+export const entityLabel = (id: string) => {
+  const advisor = id.match(/^(?:adv|advisor)_(\d+)$/);
+  if (advisor) return `Advisor ${advisor[1]}`;
+  return id.startsWith("store_") ? `Store ${id.slice(6)}` : id;
+};
 
 export function fmt(v: number | null | undefined, unit: string, signed = false): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "n/a";
@@ -89,6 +92,6 @@ export const METRIC_OPTIONS: { value: string; label: string }[] = [
  *  like prose for display. The numbers themselves are untouched. */
 export const prose = (text: string) =>
   text
-    .replace(/\badv_0?(\d+)/g, "Advisor $1")
+    .replace(/\b(?:adv|advisor)_(\d+)/g, "Advisor $1")
     .replace(/\bstore_(\d+)/g, "Store $1")
     .replace(/q=(\d(?:\.\d+)?e-\d+)/g, "q<0.001");
