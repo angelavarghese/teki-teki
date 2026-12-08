@@ -282,9 +282,12 @@ def digest_intro(dig: dict, llm: LLMClient, cache: ChatCache | None,
     ctx = ctx or {"role": "compliance_lead", "store_id": "", "advisor_id": ""}
     slim = {k: dig[k] for k in ("period", "open_flags", "reviewed_flags", "needs_attention",
                                 "new_recently", "decisions_by_kind", "watchlist")}
-    common = "Use ONLY numbers in the JSON (shares like 0.49 as 49%; never quote flag ids, ranks or scores). " \
-        "Write 2-3 plain sentences, no lists or headings, at most 70 words. These are screening " \
-        "signals for human review, not findings. Do not speculate about motive or intent."
+    common = (
+        "Use ONLY numbers in the JSON (shares like 0.49 as 49%; never quote flag ids, ranks or scores). "
+        "Write 2-3 plain sentences, no lists or headings, at most 70 words. Output ONLY plain prose "
+        "sentences—never output JSON objects, key-value blocks, or markdown code fences (```). "
+        "These are screening signals for human review, not findings. Do not speculate about motive or intent."
+    )
     role_prompts = {
         "compliance_lead": "You write a cross-store compliance oversight summary for the compliance lead. "
         "Prioritize the most important patterns across the dealership group and end with one useful "
@@ -301,5 +304,5 @@ def digest_intro(dig: dict, llm: LLMClient, cache: ChatCache | None,
     slim["scope_id"] = ctx.get("store_id") if ctx["role"] == "store_manager" else (
         ctx.get("advisor_id") if ctx["role"] == "advisor" else "all"
     )
-    key_text = f"digest {scope} " + json.dumps(slim, sort_keys=True, default=str)
+    key_text = f"digest_v2 {scope} " + json.dumps(slim, sort_keys=True, default=str)
     return _write(llm, cache, prompt, slim, key_text, f"digest:{scope}")
