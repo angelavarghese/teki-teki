@@ -97,6 +97,30 @@ def test_decisions_roundtrip(client):
     assert hist[0]["decision"] == "escalate"
 
 
+def test_flags_filter_combines_category_store_and_advisor(client):
+    all_flags = client.get("/api/flags", params={"limit": 50}).json()
+
+    for store_id in sorted({f["store_id"] for f in all_flags["flags"]},
+                           key=lambda x: int(x.rsplit("_", 1)[1])):
+        store_flags = client.get("/api/flags", params={"store_id": store_id, "limit": 50}).json()
+        assert store_flags["matching"] == len(store_flags["flags"])
+        assert all(f["store_id"] == store_id for f in store_flags["flags"])
+
+    category = all_flags["flags"][0]["risk_category"]
+    category_flags = client.get("/api/flags", params={"risk_category": category, "limit": 50}).json()
+    assert category_flags["matching"] == len(category_flags["flags"])
+    assert all(f["risk_category"] == category for f in category_flags["flags"])
+
+    advisor_flags = client.get("/api/flags", params={"entity_id": "adv_31", "limit": 50}).json()
+    assert advisor_flags["matching"] == len(advisor_flags["flags"])
+    assert all(f["entity_id"] == "adv_31" for f in advisor_flags["flags"])
+
+
+def test_heatmap_store_order_is_numeric(client):
+    h = client.get("/api/heatmap", params={"metric": "rate_residual"}).json()
+    assert h["stores"] == sorted(h["stores"], key=lambda x: int(x.rsplit("_", 1)[1]))
+
+
 # ----------------------------------------------------------------------------- tools
 def test_tool_schemas_are_provider_safe():
     for t in TOOLS:

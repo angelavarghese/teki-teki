@@ -463,3 +463,36 @@ def test_parse_scope():
     s = "advisor_id == 'adv_07' & segment == 'G' & primary_product == 'VSC'"
     assert parse_scope(s) == {"entity_id": "adv_07", "segment": "G", "product": "VSC"}
     assert parse_scope("store_id == 'store_3' (advisors adv_21..adv_30)") == {"entity_id": "store_3"}
+
+
+def test_query_filtering_and_heatmap_store_order(shipped):
+    from wideangle.queries import WideAngleData, heatmap, list_flags
+
+    _, _, scored, flags = shipped
+    data = WideAngleData.from_frames(scored, flags)
+
+    for store_id in sorted(scored["store_id"].drop_duplicates(),
+                           key=lambda x: int(x.rsplit("_", 1)[1])):
+        filtered = list_flags(data, store_id=store_id, limit=50)
+        assert filtered["matching"] == len(filtered["flags"])
+        assert all(f["store_id"] == store_id for f in filtered["flags"])
+
+    if len(flags):
+        first = flags.iloc[0]
+        combined = list_flags(
+            data,
+            risk_category=first["risk_category"],
+            store_id=first["store_id"],
+            entity_id=first["entity_id"],
+            limit=50,
+        )
+        assert combined["matching"] == len(combined["flags"])
+        assert all(
+            f["risk_category"] == first["risk_category"]
+            and f["store_id"] == first["store_id"]
+            and f["entity_id"] == first["entity_id"]
+            for f in combined["flags"]
+        )
+
+    h = heatmap(data)
+    assert h["stores"] == sorted(h["stores"], key=lambda x: int(x.rsplit("_", 1)[1]))

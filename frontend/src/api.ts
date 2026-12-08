@@ -1,5 +1,40 @@
 // Typed client for the Wide Angle FastAPI backend (proxied at /api by Vite).
 
+export type Role = "compliance_lead" | "store_manager" | "advisor";
+export interface RoleContext {
+  role: Role;
+  actor_name: string;
+  store_id: string;
+  advisor_id: string;
+}
+
+const ROLE_STORAGE_KEY = "wideangle.role";
+export function getRoleContext(): RoleContext {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ROLE_STORAGE_KEY) || "{}");
+    const role: Role = ["compliance_lead", "store_manager", "advisor"].includes(saved.role)
+      ? saved.role : "compliance_lead";
+    return {
+      role,
+      actor_name: String(saved.actor_name || "Compliance lead"),
+      store_id: String(saved.store_id || ""),
+      advisor_id: String(saved.advisor_id || ""),
+    };
+  } catch {
+    return { role: "compliance_lead", actor_name: "Compliance lead", store_id: "", advisor_id: "" };
+  }
+}
+
+export function roleHeaders(extra?: HeadersInit): Headers {
+  const ctx = getRoleContext();
+  const headers = new Headers(extra);
+  headers.set("X-Role", ctx.role);
+  headers.set("X-Actor", ctx.actor_name);
+  if (ctx.store_id) headers.set("X-Store-Id", ctx.store_id);
+  if (ctx.advisor_id) headers.set("X-Advisor-Id", ctx.advisor_id);
+  return headers;
+}
+
 export interface Flag {
   flag_id: string;
   severity_rank: number;
@@ -95,6 +130,7 @@ export interface Heatmap {
   unit: string;
   metric_label: string;
   advisors: string[];
+  stores?: string[];
   advisor_store: Record<string, string>;
   months: number[];
   cells: { advisor_id: string; month: number; value: number | null; n: number }[];
@@ -116,7 +152,7 @@ async function get<T>(path: string, params?: Record<string, string | number | un
           .map(([k, v]) => [k, String(v)]),
       )
     : "";
-  const res = await fetch(`/api${path}${q}`);
+  const res = await fetch(`/api${path}${q}`, { headers: roleHeaders() });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.detail ?? `${res.status} ${res.statusText}`);
@@ -126,7 +162,7 @@ async function get<T>(path: string, params?: Record<string, string | number | un
 
 export const api = {
   health: () => get<Health>("/health"),
-  flags: (p: { risk_category?: string; store_id?: string; limit?: number } = {}) =>
+  flags: (p: { risk_category?: string; store_id?: string; entity_id?: string; limit?: number } = {}) =>
     get<{ total_flags: number; matching: number; flags: Flag[] }>("/flags", p),
   case: (id: string) => get<Case>(`/flags/${encodeURIComponent(id)}`),
   heatmap: (metric: string) => get<Heatmap>("/heatmap", { metric }),
@@ -134,19 +170,19 @@ export const api = {
   addDecision: async (body: { flag_id: string; decision: DecisionKind; note: string; source?: "ui" | "chat" }) => {
     const res = await fetch("/api/decisions", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: roleHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ reviewer: "Compliance lead", source: "ui", ...body }),
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Save failed");
     return (await res.json()) as Decision;
   },
   brief: async (flagId: string) => {
-    const res = await fetch(`/api/flags/${encodeURIComponent(flagId)}/brief`, { method: "POST" });
+    const res = await fetch(`/api/flags/${encodeURIComponent(flagId)}/brief`, { method: "POST", headers: roleHeaders() });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Couldn't write the brief");
     return (await res.json()) as WrittenText & { flag_id: string };
   },
   transcribe: async (audio: Blob) => {
-    const res = await fetch("/api/transcribe", { method: "POST", headers: { "Content-Type": audio.type || "audio/webm" }, body: audio });
+    const res = await fetch("/api/transcribe", { method: "POST", headers: roleHeaders({ "Content-Type": audio.type || "audio/webm" }), body: audio });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Couldn't transcribe");
     return ((await res.json()) as { text: string }).text;
   },
@@ -154,7 +190,7 @@ export const api = {
   runTool: async (name: string, args: Record<string, unknown>) => {
     const res = await fetch("/api/tools/run", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: roleHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ name, arguments: args }),
     });
     return (await res.json()) as Record<string, unknown>;
@@ -190,7 +226,7 @@ export async function chatStream(
 ) {
   const res = await fetch("/api/chat", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: roleHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ messages, channel }),
     signal,
   });

@@ -80,9 +80,14 @@ def health():
 
 
 @app.get("/api/flags")
-def flags(risk_category: str | None = None, store_id: str | None = None,
+def flags(request: Request, risk_category: str | None = None, store_id: str | None = None,
           entity_id: str | None = None, limit: int = Query(50, ge=1, le=50)):
-    return Q.list_flags(_data(), risk_category, store_id, entity_id, limit)
+    ctx = role_context(request)
+    if ctx["role"] == "store_manager":
+        store_id = ctx["store_id"]
+    elif ctx["role"] == "advisor":
+        entity_id = ctx["advisor_id"]
+    return Q.list_flags(_data(), risk_category, store_id, entity_id, limit, ctx)
 
 
 @app.get("/api/flags/{flag_id}")
@@ -236,3 +241,37 @@ async def transcribe(request: Request):
     except LLMUnavailable as e:
         raise HTTPException(503, str(e)) from None
     return {"text": text}
+
+
+ROLES = ("compliance_lead", "store_manager", "advisor")
+
+
+def role_context(request: Request) -> dict:
+    role = request.headers.get("X-Role", "compliance_lead")
+    if role not in ROLES:
+        raise HTTPException(status_code=403, detail="Invalid role")
+    return {
+        "role": role,
+        "actor_name": request.headers.get("X-Actor", "Compliance lead").strip() or "Compliance lead",
+        "store_id": request.headers.get("X-Store-Id", "").strip(),
+        "advisor_id": request.headers.get("X-Advisor-Id", "").strip(),
+    }
+
+
+def enforce_scope(ctx: dict, flag: dict | None = None, decision: dict | None = None):
+    if ctx["role"] == "store_manager":
+        store_id = ctx["store_id"]
+        if not store_id:
+            raise HTTPException(status_code=403, detail="Store manager requires an assigned store")
+        if flag and flag.get("store_id") not in (store_id, None):
+            raise HTTPException(status_code=403, detail="Case outside assigned store")
+        if decision and decision.get("store_id") not in (store_id, None):
+            raise HTTPException(status_code=403, detail="Decision outside assigned store")
+    elif ctx["role"] == "advisor":
+        advisor_id = ctx["advisor_id"]
+        if not advisor_id:
+            raise HTTPException(status_code=403, detail="Advisor requires an assigned advisor")
+        if flag and flag.get("entity_id") not in (advisor_id, None):
+            raise HTTPException(status_code=403, detail="Case outside assigned advisor")
+        if decision and decision.get("advisor_id") not in (advisor_id, None):
+            raise HTTPException(status_code=403, detail="Decision outside assigned advisor")

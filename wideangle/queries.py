@@ -11,6 +11,7 @@ Guardrails live here, not in the prompt:
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -261,21 +262,47 @@ _FLAG_BRIEF = ["flag_id", "severity_rank", "risk_category", "scope", "entity_id"
 
 
 # ----------------------------------------------------------------------------- queries
+def scope_context(role: str = "compliance_lead", store_id: str = "", advisor_id: str = "") -> dict:
+    if role not in ("compliance_lead", "store_manager", "advisor"):
+        raise QueryError("Invalid role.")
+    return {"role": role, "store_id": store_id, "advisor_id": advisor_id}
+
+
+def apply_flag_scope(data: WideAngleData, flags: pd.DataFrame, ctx: dict) -> pd.DataFrame:
+    role = ctx.get("role", "compliance_lead")
+    if role == "store_manager":
+        assigned = ctx.get("store_id")
+        if not assigned:
+            raise QueryError("Store manager requires an assigned store.")
+        allowed = {"store_wide_packing", "payment_packing", "segment_price_gap", "store_drift"}
+        flags = flags[(flags["store_id"] == assigned) & (flags["risk_category"].isin(allowed))]
+    elif role == "advisor":
+        assigned = ctx.get("advisor_id")
+        if not assigned:
+            raise QueryError("Advisor requires an assigned advisor.")
+        flags = flags[(flags["entity_id"] == assigned) & (flags["scope"] != "store")]
+    return flags
+
+
 def list_flags(data: WideAngleData, risk_category: str | None = None,
                store_id: str | None = None, entity_id: str | None = None,
-               limit: int = 10) -> dict:
+               limit: int = 10, ctx: dict | None = None) -> dict:
     """Ranked flags (most severe first), optionally filtered."""
-    f = data.flags
+    scoped = apply_flag_scope(data, data.flags, ctx or scope_context())
+    f = scoped
     if risk_category:
         f = f[f["risk_category"] == risk_category]
     if store_id:
         f = f[f["store_id"] == store_id]
     if entity_id:
         f = f[f["entity_id"] == entity_id]
+    matching = len(f)
     limit = max(1, min(int(limit), 50))
+    f = f.sort_values("severity_rank")[_FLAG_BRIEF].head(limit).copy()
+
     return clean({
-        "total_flags": len(data.flags), "matching": len(f),
-        "flags": f.sort_values("severity_rank")[_FLAG_BRIEF].head(limit).to_dict("records"),
+        "total_flags": len(scoped), "matching": matching,
+        "flags": f.to_dict("records"),
         "note": "Flags are for human review, not conclusions. strength = effect / threshold.",
     })
 
@@ -406,9 +433,18 @@ def heatmap(data: WideAngleData, metric: str = "rate_residual") -> dict:
         cells.append({"advisor_id": adv, "month": int(month), "value": v, "n": n})
     stores = (data.deals.drop_duplicates("advisor_id").set_index("advisor_id")["store_id"]
               .to_dict())
+
+    def entity_number(entity_id: str) -> int:
+        numbers = re.findall(r"\d+", str(entity_id))
+        return int(numbers[-1]) if numbers else -1
+
+    ordered_advisors = sorted(stores, key=lambda x: (entity_number(x), x))
+    ordered_stores = sorted(set(stores.values()), key=lambda x: (entity_number(x), x))
     return clean({"metric": metric, "unit": METRICS[metric]["unit"],
                   "metric_label": METRICS[metric]["label"],
-                  "advisors": sorted(stores), "advisor_store": stores,
+                  "advisors": ordered_advisors,
+                  "stores": ordered_stores,
+                  "advisor_store": stores,
                   "months": sorted(int(m) for m in data.deals["month"].unique()),
                   "cells": cells})
 
@@ -535,7 +571,6 @@ def get_profile(data: WideAngleData, entity_id: str) -> dict:
 
 def normalize_entity_id(data: WideAngleData, raw: str) -> str:
     """'advisor 7', 'adv7', 'adv_7', '7' -> 'adv_07'; 'store 3', 'Store_3' -> 'store_3'."""
-    import re
     s = str(raw).strip().lower()
     known_adv, known_store = set(data.deals["advisor_id"]), set(data.deals["store_id"])
     if s in known_adv or s in known_store:

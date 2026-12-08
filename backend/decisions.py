@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS decisions (
     note       TEXT NOT NULL DEFAULT '',
     reviewer   TEXT NOT NULL DEFAULT 'reviewer',
     source     TEXT NOT NULL DEFAULT 'ui',
+    role       TEXT NOT NULL DEFAULT 'compliance_lead',
+    actor_name TEXT NOT NULL DEFAULT 'Compliance lead',
     created_at TEXT NOT NULL
 )
 """
@@ -29,16 +31,23 @@ class DecisionLog:
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute(_SCHEMA)
+        cols = {row[1] for row in self._conn.execute("PRAGMA table_info(decisions)")}
+        if "role" not in cols:
+            self._conn.execute("ALTER TABLE decisions ADD COLUMN role TEXT NOT NULL DEFAULT 'compliance_lead'")
+        if "actor_name" not in cols:
+            self._conn.execute("ALTER TABLE decisions ADD COLUMN actor_name TEXT NOT NULL DEFAULT 'Compliance lead'")
         self._conn.commit()
 
     def add(self, flag_id: str, decision: str, note: str = "", reviewer: str = "reviewer",
-            source: str = "ui") -> dict:
+            source: str = "ui", role: str = "compliance_lead",
+            actor_name: str = "Compliance lead", store_id: str = "", advisor_id: str = "") -> dict:
         if decision not in DECISIONS:
             raise ValueError(f"decision must be one of {', '.join(DECISIONS)}")
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         cur = self._conn.execute(
-            "INSERT INTO decisions (flag_id, decision, note, reviewer, source, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)", (flag_id, decision, note, reviewer, source, now))
+            "INSERT INTO decisions (flag_id, decision, note, reviewer, source, role, actor_name, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (flag_id, decision, note, reviewer, source, role, actor_name, now))
         self._conn.commit()
         return self.get(cur.lastrowid)
 

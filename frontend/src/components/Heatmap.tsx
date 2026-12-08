@@ -14,10 +14,14 @@ export function Heatmap({ data, flags }: { data: HeatmapData; flags: Flag[] }) {
   for (const f of flags) if (f.scope !== "store" && !topFlag.has(f.entity_id)) topFlag.set(f.entity_id, f);
 
   const byStore = new Map<string, string[]>();
-  for (const a of data.advisors) {
+  for (const a of [...data.advisors].sort(naturalEntitySort)) {
     const s = data.advisor_store[a];
     byStore.set(s, [...(byStore.get(s) ?? []), a]);
   }
+  const storeOrder = data.stores ?? [...byStore.keys()].sort(naturalEntitySort);
+  const orderedStores = storeOrder
+    .filter((store) => byStore.has(store))
+    .map((store) => [store, byStore.get(store)!] as [string, string[]]);
   const cols = `120px repeat(${data.months.length}, minmax(28px, 1fr))`;
 
   return (
@@ -33,7 +37,7 @@ export function Heatmap({ data, flags }: { data: HeatmapData; flags: Flag[] }) {
       <div className="heat" style={{ gridTemplateColumns: cols }} onMouseLeave={() => setTip(null)}>
         <div />
         {data.months.map((m) => <div key={m} className="collabel">M{m}</div>)}
-        {[...byStore.entries()].map(([store, advisors]) => (
+        {orderedStores.map(([store, advisors]) => (
           <FragmentRows key={store} store={store}>
             {advisors.map((a) => {
               const f = topFlag.get(a);
@@ -76,4 +80,16 @@ function FragmentRows({ store, children }: { store: string; children: ReactNode 
     <div className="storelabel">{entityLabel(store)}</div>
     {children}
   </>);
+}
+
+function naturalEntitySort(a: string, b: string) {
+  const numbers = (value: string) => value.match(/\d+/g)?.map(Number) ?? [];
+  const aa = numbers(a);
+  const bb = numbers(b);
+  for (let i = 0; i < Math.max(aa.length, bb.length); i += 1) {
+    const ai = aa[i] ?? -1;
+    const bi = bb[i] ?? -1;
+    if (ai !== bi) return ai - bi;
+  }
+  return a.localeCompare(b);
 }
