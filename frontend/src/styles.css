@@ -384,3 +384,12 @@ textarea { width: 100%; resize: vertical; min-height: 64px; }
 .btn.mic.live { background: rgba(248, 113, 113, .2); border-color: rgba(248, 113, 113, .45); color: #FCA5A5; animation: micpulse 1.2s ease-in-out infinite; }
 @keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, .35); } 50% { box-shadow: 0 0 0 6px rgba(248, 113, 113, 0); } }
 .btn-xs { padding: 2px 6px; min-height: 0; }
+
+/* Shown while the Render API wakes up (see WakeBanner in Shell.tsx) */
+.wake-banner {
+  padding: 8px 20px;
+  font-size: 13px;
+  color: #FBBF24;
+  background: rgba(245, 158, 11, .10);
+  border-bottom: 1px solid rgba(245, 158, 11, .25);
+}

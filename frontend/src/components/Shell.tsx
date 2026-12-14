@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Route } from "../router";
 import { api, type Role } from "../api";
 import { useRole } from "../role";
@@ -12,6 +12,27 @@ const NAV: { page: Route["page"]; href: string; label: string; icon: ReactNode }
   { page: "decisions", href: "#/decisions", label: "Decision log", icon: <IconLog /> },
   { page: "methods", href: "#/methods", label: "How it works", icon: <IconBook /> },
 ];
+
+/** Shows a note if the API takes over 3 s to answer (Render free tier waking up). */
+function WakeBanner() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    let done = false;
+    const timer = setTimeout(() => { if (!done) setSlow(true); }, 3000);
+    api.health().catch(() => undefined).finally(() => {
+      done = true;
+      clearTimeout(timer);
+      setSlow(false);
+    });
+    return () => clearTimeout(timer);
+  }, []);
+  if (!slow) return null;
+  return (
+    <div className="wake-banner" role="status">
+      Starting the server. This takes about 30 seconds on the first visit.
+    </div>
+  );
+}
 
 export function Shell({ route, onAsk, drawer, children }: {
   route: Route; onAsk: () => void; drawer: ReactNode; children: ReactNode;
@@ -83,6 +104,7 @@ export function Shell({ route, onAsk, drawer, children }: {
           </div>
           <div className="avatar" title={actor_name}>{avatarLabel}</div>
         </header>
+        <WakeBanner />
         <div className="content-wrap">
           <main className="content">{children}</main>
           {drawer}

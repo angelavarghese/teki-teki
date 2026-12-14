@@ -1,11 +1,12 @@
-import { StrictMode, useEffect, useState } from "react";
+import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AskDrawer } from "./components/AskDrawer";
 import { Shell } from "./components/Shell";
 import { ActionCenter } from "./pages/ActionCenter";
-import { CaseView } from "./pages/CaseView";
+// CaseView and Patterns pull in recharts, so load them only when opened.
+const CaseView = lazy(() => import("./pages/CaseView").then((m) => ({ default: m.CaseView })));
 import { Decisions, Methods } from "./pages/Decisions";
-import { Patterns } from "./pages/Patterns";
+const Patterns = lazy(() => import("./pages/Patterns").then((m) => ({ default: m.Patterns })));
 import { Queue } from "./pages/Queue";
 import { go, routeForRole, useRoute } from "./router";
 import { RoleProvider } from "./role";
@@ -34,7 +35,7 @@ function App() {
   return (
     <Shell route={allowedRoute} onAsk={() => setAsk({ open: true })}
       drawer={ask.open ? <AskDrawer key={`${role}:${store_id}:${advisor_id}:${ask.context?.flagId ?? "general"}`} context={ask.context} onClose={() => setAsk({ open: false })} /> : null}>
-      {page}
+      <Suspense fallback={<p className="muted">Loading…</p>}>{page}</Suspense>
     </Shell>
   );
 }

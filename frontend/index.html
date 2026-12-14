@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Wide Angle · F&amp;I Auditing</title>
+    <script>
+      // Wake the Render API while the JS bundle downloads. A sleeping free instance takes 30-60 s.
+      (function () {
+        var base = "%VITE_API_BASE_URL%";
+        if (base.indexOf("%") !== -1) return; // env var not set (local dev): skip
+        fetch(base.replace(/\/+$/, "") + "/api/health").catch(function () {});
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

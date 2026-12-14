@@ -16,6 +16,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -130,6 +131,8 @@ app.add_middleware(
         "http://localhost:5173", "http://127.0.0.1:5173", *frontend_origins,
     ])),
     allow_methods=["*"], allow_headers=["*"])
+# Compress JSON responses over 1 KB. Starlette skips text/event-stream, so chat still streams.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 def _data() -> Q.WideAngleData:
@@ -224,7 +227,13 @@ def entity_breakdown(entity_id: str, metric: str, by: str, request: Request, pro
 @app.get("/api/heatmap")
 def heatmap(request: Request, metric: str = "rate_residual"):
     ctx = role_context(request)
-    return _call(Q.heatmap, _scoped_data(ctx), metric)
+    # The data is fixed after startup, so cache each result. The key includes the role scope,
+    # so a store manager or advisor never sees another scope's heatmap.
+    key = (metric, ctx["role"], ctx["store_id"], ctx["advisor_id"])
+    cache = STATE.setdefault("heatmap_cache", {})
+    if key not in cache:
+        cache[key] = _call(Q.heatmap, _scoped_data(ctx), metric)
+    return cache[key]
 
 
 @app.get("/api/metrics")
