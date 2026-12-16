@@ -54,6 +54,9 @@ MENU_OE = 1.05                  # with attach observed/expected above this
 PRESSURE_RUSH = 0.15            # rushed-close rate on attached deals              (pressure)
 PRESSURE_CANCEL = 0.15          # 90-day cancellation rate on attached deals
 PRESSURE_MIN_ATTACHED = 20
+MANUAL_MENU_SHARE = 0.80        # advisor with no digital menu record on >= 80% of deals = manual-style seller
+MIN_TIMING_COVERAGE = 0.50      # timing rules need timing data on at least half of sold deals
+NO_MENU_SYSTEM_SHARE = 0.50     # store whose median advisor has no digital menu on >= 50% of deals: no menu data
 CUSUM_BASELINE_MONTHS = 3       # months used as each advisor's own baseline       (drift)
 CUSUM_DRIFT = 0.30              # slack in rate-markup points before CUSUM accumulates
 CUSUM_LIMIT = 0.80

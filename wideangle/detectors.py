@@ -229,8 +229,11 @@ def detect_payment_packing(d: pd.DataFrame) -> tuple[list[dict], list[dict]]:
     """
     st = (d.groupby("store_id")
           .agg(n=("deal_id", "count"), hug=("is_budget_hugging", "mean"),
-               hug_k=("is_budget_hugging", "sum"), late=("is_late_addition", "mean"))
+               hug_k=("is_budget_hugging", "sum"), late=("is_late_addition", "mean"),
+               sold=("product_attached", "sum"), timed=("has_add_timing", "sum"))
           .reset_index())
+    # Late-add rule only where the store records when products were added.
+    st["has_late"] = st["timed"] >= C.MIN_TIMING_COVERAGE * st["sold"].clip(lower=1)
     med_hug = st["hug"].median()
     # two-proportion z-test: this store's hug rate vs all other stores
     ps = []
@@ -245,11 +248,12 @@ def detect_payment_packing(d: pd.DataFrame) -> tuple[list[dict], list[dict]]:
     st["q"] = benjamini_hochberg(st["p"])
     packing, store_wide = [], []
     for _, r in st.iterrows():
-        if not (r.hug > med_hug + C.PACK_HUG_MARGIN and r.late > C.PACK_LATE_RATE
-                and r.q <= C.FDR_ALPHA):
+        late_ok = (r.late > C.PACK_LATE_RATE) if r.has_late else True
+        if not (r.hug > med_hug + C.PACK_HUG_MARGIN and late_ok and r.q <= C.FDR_ALPHA):
             continue
         sd = d[d["store_id"] == r.store_id]
-        ev = sd[sd["is_budget_hugging"] & sd["is_late_addition"]]
+        ev = (sd[sd["is_budget_hugging"] & sd["is_late_addition"]] if r.has_late
+              else sd[sd["is_budget_hugging"]])
         packing.append(_flag(
             flag_id=f"payment_packing:{r.store_id}", detector="detect_payment_packing",
             risk_category="payment_packing", scope="store", entity_id=r.store_id,
@@ -259,8 +263,11 @@ def detect_payment_packing(d: pd.DataFrame) -> tuple[list[dict], list[dict]]:
             threshold=C.PACK_HUG_MARGIN, n=int(r.n), p_value=r.p, q_value=r.q,
             evidence_deal_ids=_evidence(ev),
             summary=(f"In {r.store_id}, {r.hug:.0%} of final payments land within $5 of the "
-                     f"customer's stated budget (median store: {med_hug:.0%}), and {r.late:.0%} "
-                     f"of deals get a product added after the payment was agreed (n={int(r.n)})."),
+                     f"customer's stated budget (median store: {med_hug:.0%})"
+                     + (f", and {r.late:.0%} of deals get a product added after the payment was "
+                        f"agreed" if r.has_late else "; no product-timing data, so late additions "
+                        "were not checked")
+                     + f" (n={int(r.n)})."),
         ))
         adv = sd.groupby("advisor_id")["is_budget_hugging"].mean()
         n_elev = int((adv > med_hug + C.STORE_WIDE_ADV_MARGIN).sum())
@@ -285,11 +292,18 @@ def detect_skipped_menu(d: pd.DataFrame) -> list[dict]:
     """Advisor often skips or shortens the product menu, yet sells more than expected."""
     a = (d.groupby(["store_id", "advisor_id"])
          .agg(n=("deal_id", "count"), skip=("is_skipped_or_partial_menu", "mean"),
+              not_rec=("menu_not_recorded", "mean"),
               obs=("product_attached", "sum"), exp=("p_attach_hat", "sum")).reset_index())
     a["oe"] = a["obs"] / a["exp"].clip(lower=1e-6)
-    med = a["skip"].median()
+    # Manual-style sellers (almost no digital menu record) are judged by detect_menu_not_recorded.
+    # Stores with no digital menu system at all are not judged on the menu.
+    no_system = a.groupby("store_id")["not_rec"].transform("median") >= C.NO_MENU_SYSTEM_SHARE
+    manual = (a["not_rec"] >= C.MANUAL_MENU_SHARE) | no_system
+    if (~manual).sum() == 0:
+        return []
+    med = a.loc[~manual, "skip"].median()
     out = []
-    for _, r in a[(a["skip"] > med + C.MENU_SKIP_MARGIN) & (a["oe"] > C.MENU_OE)
+    for _, r in a[~manual & (a["skip"] > med + C.MENU_SKIP_MARGIN) & (a["oe"] > C.MENU_OE)
                   & (a["n"] >= C.MIN_ADVISOR_DEALS)].iterrows():
         ev = d[(d["advisor_id"] == r.advisor_id) & d["is_skipped_or_partial_menu"]
                & d["product_attached"]]
@@ -306,15 +320,52 @@ def detect_skipped_menu(d: pd.DataFrame) -> list[dict]:
     return out
 
 
+def detect_menu_not_recorded(d: pd.DataFrame) -> list[dict]:
+    """Manual-style seller: almost no digital menu record, yet sells more than expected.
+
+    Not a misconduct signal. The menu may have been shown on paper; the flag asks the
+    reviewer to confirm paper menus are on file. Strength is capped below 1 (Watch).
+    """
+    a = (d.groupby(["store_id", "advisor_id"])
+         .agg(n=("deal_id", "count"), not_rec=("menu_not_recorded", "mean"),
+              obs=("product_attached", "sum"), exp=("p_attach_hat", "sum")).reset_index())
+    a["oe"] = a["obs"] / a["exp"].clip(lower=1e-6)
+    # Only a manual seller among peers who do record menus; a store with no menu system is skipped.
+    a["store_med"] = a.groupby("store_id")["not_rec"].transform("median")
+    out = []
+    for _, r in a[(a["not_rec"] >= C.MANUAL_MENU_SHARE) & (a["store_med"] < C.NO_MENU_SYSTEM_SHARE)
+                  & (a["oe"] > C.MENU_OE)
+                  & (a["n"] >= C.MIN_ADVISOR_DEALS)].iterrows():
+        ev = d[(d["advisor_id"] == r.advisor_id) & d["menu_not_recorded"] & d["product_attached"]]
+        f = _flag(
+            flag_id=f"menu_not_recorded:{r.advisor_id}", detector="detect_menu_not_recorded",
+            risk_category="menu_not_recorded", scope="advisor", entity_id=r.advisor_id,
+            store_id=r.store_id, metric="share of deals with no digital menu record",
+            value=r.not_rec, baseline=np.nan, effect_size=r.not_rec, effect_unit="share",
+            threshold=C.MANUAL_MENU_SHARE, n=int(r.n), evidence_deal_ids=_evidence(ev),
+            summary=(f"{r.advisor_id} has no digital menu record on {r.not_rec:.0%} of deals "
+                     f"(a manual selling style) and sells {r.oe:.2f}x the expected number of "
+                     f"products (n={int(r.n)}). Confirm paper menus are on file."),
+        )
+        f["strength"] = min(0.99, r.oe / C.ATTACH_OE)
+        out.append(f)
+    return out
+
+
 def detect_pressure_selling(d: pd.DataFrame) -> list[dict]:
     """Rushed closes plus many 90-day cancellations on sold products."""
     att = d[d["product_attached"]]
     a = (att.groupby(["store_id", "advisor_id"])
-         .agg(n=("deal_id", "count"), rush=("is_rushed_close", "mean"),
+         .agg(n=("deal_id", "count"), timed=("has_close_timing", "sum"),
+              rushed=("is_rushed_close", "sum"),
               cancel=("cancelled_within_90_days", "mean")).reset_index())
+    # Rush share only over deals that have timing data; skip advisors with too little of it.
+    a["coverage"] = a["timed"] / a["n"]
+    a["rush"] = a["rushed"] / a["timed"].clip(lower=1)
     peer_cancel = att["cancelled_within_90_days"].mean()
     out = []
-    for _, r in a[(a["rush"] > C.PRESSURE_RUSH) & (a["cancel"] > C.PRESSURE_CANCEL)
+    for _, r in a[(a["coverage"] >= C.MIN_TIMING_COVERAGE)
+                  & (a["rush"] > C.PRESSURE_RUSH) & (a["cancel"] > C.PRESSURE_CANCEL)
                   & (a["n"] >= C.PRESSURE_MIN_ATTACHED)].iterrows():
         ev = att[(att["advisor_id"] == r.advisor_id) & att["is_rushed_close"]
                  & att["cancelled_within_90_days"]]
@@ -508,6 +559,7 @@ def run_detectors(d: pd.DataFrame) -> pd.DataFrame:
     packing, store_wide = detect_payment_packing(d)
     flags += packing + store_wide
     flags += detect_skipped_menu(d)
+    flags += detect_menu_not_recorded(d)
     flags += detect_pressure_selling(d)
     flags += detect_rate_drift(d)
     flags += detect_multivariate_anomaly(d)

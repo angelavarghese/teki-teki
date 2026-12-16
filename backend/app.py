@@ -174,7 +174,7 @@ def role_options(request: Request):
 @app.get("/api/flags")
 def flags(request: Request, risk_category: str | None = None, store_id: str | None = None,
           entity_id: str | None = None, status: Literal["open", "reviewed"] | None = None,
-          limit: int = Query(50, ge=1, le=50)):
+          limit: int = Query(50, ge=1, le=100)):
     ctx = role_context(request)
     if ctx["role"] == "store_manager":
         if store_id and store_id != ctx["store_id"]:

@@ -16,7 +16,7 @@ export function Patterns() {
     setAdvisorFilter("");
   }, [role, store_id, advisor_id]);
   const heat = useAsync(() => api.heatmap(metric), [metric, role, store_id, advisor_id]);
-  const flags = useAsync(() => api.flags({ limit: 50 }), [role, store_id, advisor_id]);
+  const flags = useAsync(() => api.flags({ limit: 100 }), [role, store_id, advisor_id]);
   const stores = heat.data?.stores ?? [];
   const availableAdvisors = heat.data?.advisors.filter((id) =>
     (role !== "store_manager" || heat.data?.advisor_store[id] === store_id)

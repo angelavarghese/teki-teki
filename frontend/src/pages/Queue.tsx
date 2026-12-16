@@ -19,7 +19,7 @@ export function Queue() {
     store_id: role === "store_manager" ? store_id : store,
     entity_id: role === "advisor" ? advisor_id : advisor,
     status: status === "" ? undefined : status as "open" | "reviewed",
-    limit: 50,
+    limit: 100,
   }), [category, store, advisor, status, role, store_id, advisor_id]);
   const decisions = useAsync(api.decisions, [role, store_id, advisor_id]);
   const latest = latestDecisionByFlag(decisions.data?.decisions ?? []);

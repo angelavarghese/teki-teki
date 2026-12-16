@@ -79,6 +79,7 @@ CASE_VIEW = {
     "payment_packing": dict(metric="budget_hug_rate", by="advisor_id"),
     "store_wide_problem": dict(metric="budget_hug_rate", by="advisor_id"),
     "skipped_menu": dict(metric="skipped_menu_rate", by="month"),
+    "menu_not_recorded": dict(metric="skipped_menu_rate", by="month"),
     "pressure_selling": dict(metric="cancel_90d_rate", by="primary_product"),
     "new_problem_recent_onset": dict(metric="rate_residual", by="month"),
     "unknown_pattern": dict(metric="anomaly_rate", by="primary_product"),
@@ -115,6 +116,10 @@ METHODS = {
     "skipped_menu": "Advisors should present the full product menu. Flagged when an advisor's "
         "share of deals with no menu or a partial menu is 20 points above the median advisor while "
         "they still sell more than expected for their customer mix (observed/expected > 1.05).",
+    "menu_not_recorded": "Some advisors present the menu on paper, so no digital menu record "
+        "exists. When an advisor has no digital record on at least 80% of deals and sells more "
+        "than expected for their customer mix, this low-priority check asks the reviewer to confirm "
+        "paper menus are on file. It is a record-keeping check, not a misconduct signal.",
     "pressure_selling": "Flagged when more than 15% of an advisor's product sales are signed "
         "within 150 seconds of presentation and more than 15% are cancelled within 90 days.",
     "new_problem_recent_onset": "A CUSUM chart tracks each advisor's monthly rate-markup residual "
@@ -303,7 +308,7 @@ def list_flags(data: WideAngleData, risk_category: str | None = None,
         is_reviewed = f["flag_id"].isin(reviewed)
         f = f[~is_reviewed] if status == "open" else f[is_reviewed]
     matching = len(f)
-    limit = max(1, min(int(limit), 50))
+    limit = max(1, min(int(limit), 100))
     f = f.sort_values("severity_rank")[_FLAG_BRIEF].head(limit).copy()
 
     return clean({

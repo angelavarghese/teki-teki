@@ -496,3 +496,40 @@ def test_query_filtering_and_heatmap_store_order(shipped):
 
     h = heatmap(data)
     assert h["stores"] == sorted(h["stores"], key=lambda x: int(x.rsplit("_", 1)[1]))
+
+
+# ----------------------------------------------------------------------------- manual sellers and missing timing
+def _manual_v5(seed_frac=0.45, paper=False):
+    d = pd.read_csv(C.V5_DEALS_CSV)
+    m = d["advisor_id"] == "adv_05"
+    d.loc[m, ["menu_shown_at_sec", "product_presented_at_sec", "customer_signed_at_sec"]] = np.nan
+    d.loc[m, "options_presented_count"] = 0
+    idx = d[m & ~d["product_attached"]].sample(frac=seed_frac, random_state=1).index
+    d.loc[idx, "product_attached"] = True
+    if paper:
+        d["paper_menu_on_file"] = m
+    return d
+
+
+def test_manual_seller_gets_records_check_not_skipped_menu():
+    _, flags = run_engine(_manual_v5())
+    ids = set(flags["flag_id"])
+    assert "skipped_menu:adv_05" not in ids
+    row = flags[flags["flag_id"] == "menu_not_recorded:adv_05"]
+    assert len(row) == 1 and row["strength"].iloc[0] < 1.0
+
+
+def test_paper_menu_on_file_clears_records_check():
+    _, flags = run_engine(_manual_v5(paper=True))
+    assert not flags["flag_id"].str.endswith("adv_05").any()
+
+
+def test_engine_without_any_timestamps_keeps_outcome_flags_and_adds_no_menu_noise():
+    d = pd.read_csv(C.V5_DEALS_CSV)
+    for c in ["menu_shown_at_sec", "product_presented_at_sec", "payment_agreed_at_sec",
+              "product_added_at_sec", "customer_signed_at_sec"]:
+        d[c] = np.nan
+    _, flags = run_engine(d)
+    cats = set(flags["risk_category"])
+    assert not cats & {"menu_not_recorded", "skipped_menu", "pressure_selling"}
+    assert {"payment_packing", "useless_product", "rate_markup_gap"} <= cats

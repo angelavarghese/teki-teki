@@ -28,6 +28,7 @@ NEXT_STEP = {
     "store_wide_problem": "Review store incentives and process with the store's F&I manager.",
     "pressure_selling": "Listen to recorded presentations and review the cancelled deals.",
     "skipped_menu": "Coaching conversation on presenting the full menu; monitor next month.",
+    "menu_not_recorded": "Ask the advisor for the signed paper menus; if they are on file, dismiss with that reason.",
     "overcharging_everyone": "Review pricing on the example deals against the rate sheet.",
     "price_discrimination": "Escalate for a fair-pricing review; the sample is small, so check each deal.",
     "unknown_pattern": "Review the sample deals to name the pattern, then decide.",

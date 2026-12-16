@@ -9,6 +9,7 @@ export const CATEGORY: Record<string, { label: string; short: string }> = {
   store_wide_problem: { label: "Store-wide packing", short: "Store-wide" },
   pressure_selling: { label: "Pressure selling", short: "Conduct" },
   skipped_menu: { label: "Skipped product menu", short: "Process" },
+  menu_not_recorded: { label: "No digital menu record", short: "Records" },
   overcharging_everyone: { label: "Product overpricing", short: "Pricing" },
   price_discrimination: { label: "Segment price gap", short: "Fair pricing" },
   unknown_pattern: { label: "Unusual deal pattern", short: "Anomaly" },

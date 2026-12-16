@@ -12,7 +12,7 @@ export function ActionCenter({ onAskAbout }: { onAskAbout: (flagId: string, cate
   const { role, store_id, advisor_id } = useRole();
   const scopeDeps = [role, store_id, advisor_id];
   const health = useAsync(api.health, scopeDeps);
-  const flags = useAsync(() => api.flags({ limit: 50 }), scopeDeps);
+  const flags = useAsync(() => api.flags({ limit: 100 }), scopeDeps);
   const decisions = useAsync(api.decisions, scopeDeps);
   if (flags.error) return <p className="error">Can't reach the API: {flags.error}. Is the backend running?</p>;
   if (!flags.data || !health.data) return <p className="muted">Loading…</p>;
